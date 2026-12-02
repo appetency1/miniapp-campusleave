@@ -22,3 +22,15 @@ mybatis-plus:
     db-config:
       id-type: auto
       logic-delete-field: ""
+
+campus-leave:
+  wechat:
+    # 小程序 AppID / AppSecret，一律由环境变量注入，**绝不写进仓库**（仓库是公开的）。
+    # 本地开发可只开 mock（见 application-dev.yml），不配这两项也能跑通登录流程。
+    # AppSecret 在微信公众平台 → 开发管理 → 开发设置 → 开发者ID 里重置/查看。
+    appid: ${WECHAT_APPID:}
+    secret: ${WECHAT_SECRET:}
+    # 开发态 mock：非空时跳过微信接口，openid 固定为 "<该值>:<mockKey>"。
+    # ⚠️ 只允许出现在 application-dev.yml。生产 profile 下只要非空，应用启动即失败
+    #（WeChatClient 构造器里检查），避免线上变成"谁都能登录"。
+    mock-openid: ${WECHAT_MOCK_OPENID:}

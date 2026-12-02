@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 管理端接口（03_API §7，14 个端点）。
+ * 管理端接口（03_API §7，18 个端点）。
  *
  * <p>整个类的门禁只有一条：{@code requireRole("ADMIN")}。
  * 教师账号即使知道 URL 也进不来 —— 管理端能改密码、能停用账号，
@@ -53,6 +53,47 @@ public class AdminController {
     public Result<Void> resetPassword(@PathVariable Long id, @RequestBody Map<String, String> body) {
         CurrentUser.requireRole("ADMIN");
         service.resetPassword(id, body == null ? null : body.get("newPassword"));
+        return Result.ok();
+    }
+
+    /**
+     * 强制解绑某个账号的微信（03_API §7.5）。
+     *
+     * <p>学生线下找过来（微信换号、旧手机丢了）时的运维入口；
+     * 正常流程走申诉列表，那里有学生填的说明和密码校验痕迹。
+     */
+    @DeleteMapping("/users/{id}/wx-binding")
+    public Result<Void> unbindWx(@PathVariable Long id) {
+        CurrentUser.requireRole("ADMIN");
+        service.unbindWx(id);
+        return Result.ok();
+    }
+
+    // ---------------- 7.5 微信解绑申诉 ----------------
+
+    @GetMapping("/wx-appeals")
+    public Result<PageResult<Map<String, Object>>> wxAppeals(
+            @RequestParam(required = false) String status,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        CurrentUser.requireRole("ADMIN");
+        return Result.ok(service.wxAppeals(status,
+                PageQuery.clampPage(page), PageQuery.clampSize(size)));
+    }
+
+    /** 通过：把该学号改绑到申诉人的新微信（同一事务） */
+    @PostMapping("/wx-appeals/{id}/approve")
+    public Result<Void> approveWxAppeal(@PathVariable Long id) {
+        CurrentUser.requireRole("ADMIN");
+        service.approveWxAppeal(id);
+        return Result.ok();
+    }
+
+    /** 驳回：只改状态，绑定不动 */
+    @PostMapping("/wx-appeals/{id}/reject")
+    public Result<Void> rejectWxAppeal(@PathVariable Long id, @RequestBody Map<String, String> body) {
+        CurrentUser.requireRole("ADMIN");
+        service.rejectWxAppeal(id, body == null ? null : body.get("note"));
         return Result.ok();
     }
 

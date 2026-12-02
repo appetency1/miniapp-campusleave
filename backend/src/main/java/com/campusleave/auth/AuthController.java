@@ -21,11 +21,14 @@ public class AuthController {
     private final LoginAttemptService loginAttempts;
 
     /**
-     * 登录。
+     * 登录（账号密码）。
      *
      * <p>加了同源失败限流（10 次 / 5 分钟 → 40105），挡脚本撞库。
      * 只把「凭据错误」计入失败 —— 参数格式错（40001）不该累加，
      * 否则前端表单抖动几次就把老师锁在门外。
+     *
+     * <p>学生端 UI 已改为微信登录，这条通道保留给：教师/管理员、管理员重置密码后的应急，
+     * 以及 66 项接口探针（它们全靠这里拿学生 token）。
      */
     @PostMapping("/login")
     public Result<Map<String, Object>> login(@Valid @RequestBody LoginRequest req, HttpServletRequest http) {
@@ -41,6 +44,41 @@ public class AuthController {
             }
             throw e;
         }
+    }
+
+    /**
+     * 微信登录（03_API §3.4）。
+     *
+     * <p>入参只有 code（前端 wx.login 的临时凭证）——传 openid 一律忽略，服务端只认
+     * code2session 的返回值。出参两种正常状态：
+     * <ul>
+     *   <li>{@code state=BOUND}：token + user，直接进首页</li>
+     *   <li>{@code state=UNBOUND}：bindTicket，进入绑定表单</li>
+     * </ul>
+     */
+    @PostMapping("/wx-login")
+    public Result<Map<String, Object>> wxLogin(@RequestBody WxLoginRequest req) {
+        return Result.ok(authService.wxLogin(req.getCode(), req.getMockKey()));
+    }
+
+    /** 首次绑定学号（03_API §3.5）：票据 + 学号 + 密码 → 建绑定并下发 token */
+    @PostMapping("/wx-bind")
+    public Result<Map<String, Object>> wxBind(@RequestBody WxBindRequest req) {
+        return Result.ok(authService.wxBind(req));
+    }
+
+    /** 主动解绑微信（03_API §3.6）：需登录态 + 再输一次密码 */
+    @PostMapping("/wx-unbind")
+    public Result<Void> wxUnbind(@RequestBody WxUnbindPayload req) {
+        authService.wxUnbind(CurrentUser.require(), req.getPassword());
+        return Result.ok();
+    }
+
+    /** 换微信申诉（03_API §3.7）：登录页提交，学号密码只验身份，不签发令牌 */
+    @PostMapping("/wx-appeal")
+    public Result<Void> wxAppeal(@RequestBody WxAppealRequest req) {
+        authService.submitWxAppeal(req);
+        return Result.ok();
     }
 
     @GetMapping("/me")

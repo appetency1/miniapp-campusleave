@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import java.util.UUID;
 
 /**
  * JWT 令牌工具类。
@@ -28,6 +29,11 @@ import java.util.Date;
  * <p>为什么适合本项目：小程序 + Web 后台共用一套 API，JWT 天然支持多端；
  * 毕业设计简化，不做 refresh token，过期时间定为 7 天（配置项 expire-seconds）。
  *
+ * <p><b>两种令牌</b>：登录令牌（typ 缺省，subject=userId）与微信绑定票据
+ * （{@code typ=wx_bind}，subject=openid，5 分钟）。两者共用同一把密钥但用 typ 区分 ——
+ * 绑定票据被当成登录令牌发出去也没用：{@code JwtAuthFilter} 会拿 subject 去
+ * {@code Long.valueOf(openid)}，直接解析失败，等于未登录。
+ *
  * <p>安全要点：secret 必须足够长（HS256 要求 ≥ 256 bit / 32 字节），
  * 生产环境应从环境变量注入，不能硬编码进仓库。
  */
@@ -39,6 +45,12 @@ public class JwtUtil {
 
     /** token 有效期（秒），来自配置 campus-leave.jwt.expire-seconds */
     private final long expireSeconds;
+
+    /** 绑定票据有效期：5 分钟（需求单约定），够学生看清表单再输完学号密码 */
+    public static final long BIND_TICKET_TTL_SECONDS = 300;
+
+    /** 票据类型标记，写进 claim 的 typ */
+    public static final String TYP_WX_BIND = "wx_bind";
 
     /**
      * 仓库里曾经长期使用的公开占位密钥。
@@ -112,6 +124,50 @@ public class JwtUtil {
                 .expiration(exp)                    // 过期时间
                 .signWith(key)                      // 用密钥签名（HS256）
                 .compact();                         // 序列化成字符串
+    }
+
+    /**
+     * 生成微信绑定票据（未绑定 → 绑定页之间的临时凭证）。
+     *
+     * <p>票据里只放 openid + 一次性编号 jti，<b>不含任何账号信息</b>：
+     * 拿到它既不能登录，也不能直接完成绑定（绑定时还要学号+密码）。
+     *
+     * @param openid 微信身份（来自服务端 code2session，前端无法伪造）
+     * @param jti    一次性编号（由调用方生成并登记，用过即废）
+     */
+    public String generateBindTicket(String openid, String jti) {
+        Date now = new Date();
+        Date exp = new Date(now.getTime() + BIND_TICKET_TTL_SECONDS * 1000);
+        return Jwts.builder()
+                .subject(openid)
+                .id(jti)                                   // jti：一次性编号
+                .claim("typ", TYP_WX_BIND)                 // 类型标记，防止被当登录令牌用
+                .issuedAt(now)
+                .expiration(exp)
+                .signWith(key)
+                .compact();
+    }
+
+    /**
+     * 解析绑定票据。
+     *
+     * <p>除了验签与过期，还要确认 typ —— 否则学生把自己的登录 token 当票据传进来，
+     * 服务端会把 subject 当成 openid（虽然查不到绑定，但属于语义污染）。
+     *
+     * @throws IllegalArgumentException typ 不匹配（调用方统一转成 40905）
+     * @throws io.jsonwebtoken.JwtException 无效/过期/被篡改
+     */
+    public Claims parseBindTicket(String ticket) {
+        Claims c = parse(ticket);
+        if (!TYP_WX_BIND.equals(c.get("typ", String.class))) {
+            throw new IllegalArgumentException("不是绑定票据");
+        }
+        return c;
+    }
+
+    /** 生成一次性编号（绑定票据的 jti） */
+    public static String newJti() {
+        return UUID.randomUUID().toString();
     }
 
     /**

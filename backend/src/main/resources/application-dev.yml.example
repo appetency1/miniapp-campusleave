@@ -17,3 +17,12 @@ campus-leave:
   upload:
     dir: uploads
   mock-location: false
+  wechat:
+    # 真实 AppSecret 只放在你本地的 application-dev.yml（该文件被 .gitignore 排除），
+    # 或用环境变量注入；example 文件里永远留空。
+    appid: ${WECHAT_APPID:}
+    secret: ${WECHAT_SECRET:}
+    # 本地开发默认开 mock：不发请求给微信，openid 固定为 "mock_local:<mockKey>"，
+    # 走完「微信登录 → 绑定学号 → 直接进首页」全流程。真机调试前把这一行删掉，
+    # 换成真实 appid/secret，才能验证真的 code2session。
+    mock-openid: ${WECHAT_MOCK_OPENID:mock_local}

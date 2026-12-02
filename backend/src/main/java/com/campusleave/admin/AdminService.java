@@ -50,6 +50,8 @@ public class AdminService {
     private final LeaveExtensionMapper extensionMapper;
     private final SystemConfigMapper configMapper;
     private final PasswordEncoder passwordEncoder;
+    private final WxBindingMapper wxBindingMapper;
+    private final WxUnbindRequestMapper wxAppealMapper;
 
     // ==================== 7.1 账号 ====================
 
@@ -74,6 +76,10 @@ public class AdminService {
                 .stream().collect(Collectors.toMap(TeacherProfile::getUserId, x -> x, (a, b) -> a));
         Map<Long, String> clsMap = classMapper.selectList(null).stream()
                 .collect(Collectors.toMap(ClassInfo::getId, ClassInfo::getClassName, (a, b) -> a));
+        // 微信绑定状态（教师/管理员永远没有这一行，只查学生）
+        Map<Long, WxBinding> wxByUser = wxBindingMapper
+                .selectList(Wrappers.<WxBinding>lambdaQuery().in(WxBinding::getUserId, ids))
+                .stream().collect(Collectors.toMap(WxBinding::getUserId, x -> x, (a, b) -> a));
 
         List<Map<String, Object>> rows = p.getRecords().stream().map(u -> {
             StudentProfile sp = spByUser.get(u.getId());
@@ -92,6 +98,7 @@ public class AdminService {
                 r.put("teacherNo", tp.getTeacherNo());
                 r.put("department", nz(tp.getDepartment()));
             }
+            r.put("wxBound", wxByUser.containsKey(u.getId()));
             r.put("createdAt", u.getCreatedAt() == null ? "" : DT.format(u.getCreatedAt()));
             return r;
         }).collect(Collectors.toList());
@@ -785,5 +792,109 @@ public class AdminService {
         if (v.equals("MALE") || v.equals("M") || v.equals("男")) return "MALE";
         if (v.equals("FEMALE") || v.equals("F") || v.equals("女")) return "FEMALE";
         throw new BizException(ErrorCode.BAD_PARAM, "性别只能是 MALE / FEMALE");
+    }
+
+    // ==================== 7.5 微信绑定（V1.3） ====================
+
+    /**
+     * 解绑申诉列表（默认按提交时间倒序）。
+     *
+     * <p>管理员看到的每一行都必须是「学生主动申诉 + 学号密码校验通过」的结果 ——
+     * 换微信不能自助，这条列表就是唯一的改绑入口。
+     */
+    public PageResult<Map<String, Object>> wxAppeals(String status, int page, int size) {
+        var q = Wrappers.<WxUnbindRequest>lambdaQuery();
+        if (status != null && !status.isBlank()) q.eq(WxUnbindRequest::getStatus, status);
+        q.orderByDesc(WxUnbindRequest::getCreatedAt);
+
+        Page<WxUnbindRequest> p = wxAppealMapper.selectPage(new Page<>(page, size), q);
+        if (p.getRecords().isEmpty()) return new PageResult<>(List.of(), p.getTotal(), page, size);
+
+        List<Long> uids = p.getRecords().stream().map(WxUnbindRequest::getUserId).distinct().collect(Collectors.toList());
+        Map<Long, User> users = userMapper.selectBatchIds(uids).stream()
+                .collect(Collectors.toMap(User::getId, x -> x, (a, b) -> a));
+        Map<Long, StudentProfile> spByUser = studentMapper
+                .selectList(Wrappers.<StudentProfile>lambdaQuery().in(StudentProfile::getUserId, uids))
+                .stream().collect(Collectors.toMap(StudentProfile::getUserId, x -> x, (a, b) -> a));
+        Map<Long, String> clsMap = classMapper.selectList(null).stream()
+                .collect(Collectors.toMap(ClassInfo::getId, ClassInfo::getClassName, (a, b) -> a));
+
+        List<Map<String, Object>> rows = p.getRecords().stream().map(r -> {
+            User u = users.get(r.getUserId());
+            StudentProfile sp = spByUser.get(r.getUserId());
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", r.getId());
+            m.put("userId", r.getUserId());
+            m.put("studentNo", sp == null ? "" : sp.getStudentNo());
+            m.put("realName", u == null ? "" : u.getRealName());
+            m.put("className", sp == null ? "" : clsMap.getOrDefault(sp.getClassId(), ""));
+            m.put("reason", nz(r.getReason()));
+            m.put("status", r.getStatus());
+            m.put("reviewNote", nz(r.getReviewNote()));
+            m.put("createdAt", r.getCreatedAt() == null ? "" : DT.format(r.getCreatedAt()));
+            return m;
+        }).collect(Collectors.toList());
+
+        return new PageResult<>(rows, p.getTotal(), page, size);
+    }
+
+    /**
+     * 通过申诉：把该学号改绑到申诉人的新微信。
+     *
+     * <p>同一事务内「删旧绑 → 建新绑 → 改申诉状态」，任一步失败整体回滚：
+     * 只删不建会让学生彻底进不来，只改状态不改绑则审核等于没做。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void approveWxAppeal(Long id) {
+        WxUnbindRequest r = wxAppealMapper.selectById(id);
+        if (r == null) throw new BizException(ErrorCode.NOT_FOUND);
+        if (!"PENDING".equals(r.getStatus())) {
+            throw new BizException(ErrorCode.STATUS_CONFLICT, "该申诉已处理");
+        }
+
+        // 申诉期间学生可能又用这个新微信绑了别的学号 → 不能再改
+        WxBinding occupied = wxBindingMapper.selectOne(
+                Wrappers.<WxBinding>lambdaQuery().eq(WxBinding::getOpenid, r.getNewOpenid()));
+        if (occupied != null && !occupied.getUserId().equals(r.getUserId())) {
+            throw new BizException(ErrorCode.WX_ALREADY_BOUND, "申诉人的新微信已绑定其他学号");
+        }
+
+        wxBindingMapper.delete(Wrappers.<WxBinding>lambdaQuery().eq(WxBinding::getUserId, r.getUserId()));
+        if (occupied == null) {
+            WxBinding b = new WxBinding();
+            b.setUserId(r.getUserId());
+            b.setOpenid(r.getNewOpenid());
+            wxBindingMapper.insert(b);
+        }
+        markAppeal(r, "APPROVED", null);
+    }
+
+    /** 驳回申诉：只改状态，不动绑定（学生继续用原微信） */
+    @Transactional(rollbackFor = Exception.class)
+    public void rejectWxAppeal(Long id, String note) {
+        WxUnbindRequest r = wxAppealMapper.selectById(id);
+        if (r == null) throw new BizException(ErrorCode.NOT_FOUND);
+        if (!"PENDING".equals(r.getStatus())) {
+            throw new BizException(ErrorCode.STATUS_CONFLICT, "该申诉已处理");
+        }
+        markAppeal(r, "REJECTED", note);
+    }
+
+    /** 管理员直接解绑（学生线下找来，或申诉之外的运维场景） */
+    public void unbindWx(Long userId) {
+        int n = wxBindingMapper.delete(Wrappers.<WxBinding>lambdaQuery().eq(WxBinding::getUserId, userId));
+        if (n == 0) throw new BizException(ErrorCode.NOT_FOUND, "该账号未绑定微信");
+    }
+
+    /** 写审核痕迹：状态 + 审核人 + 时间 + 意见（意见截 200 字，与字段长度一致） */
+    private void markAppeal(WxUnbindRequest r, String status, String note) {
+        r.setStatus(status);
+        r.setReviewerId(CurrentUser.require().getUserId());
+        r.setReviewedAt(LocalDateTime.now());
+        if (note != null && !note.isBlank()) {
+            String t = note.trim();
+            r.setReviewNote(t.length() > 200 ? t.substring(0, 200) : t);
+        }
+        wxAppealMapper.updateById(r);
     }
 }
