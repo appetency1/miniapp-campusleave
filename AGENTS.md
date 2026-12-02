@@ -142,7 +142,7 @@ design/ docs/ outputs/ reviews/ archive/
 | P2 | 幂等键未实现：小程序会发 `Idempotency-Key` 头，后端没有对应处理 | `StudentCommandController` |
 | P2 | 无单元测试（`src/test` 不存在），只有 66 项接口探针 | — |
 | **待验证 2026-12-02** | 微信登录真机链路未验：探针只能跑 mock（`mockKey` 模拟 openid），真 `code2session` 需要真实 `WECHAT_SECRET` + 真机/开发者工具 | `auth/WeChatClient.java` |
-| **待验证 2026-12-02** | `cli preview` 编译校验未跑通（微信开发者工具登录态过期，报 code 10），小程序改动只过了 `node --check` | `miniprogram/pages/login` |
+| **已验 2026-12-02** | `cli preview` 跑通（重新登录开发者工具后）：包体 194.3 KB，WXML/WXSS 无语法错 | — |
 
 详情与实测命令：`reviews/security-perf-audit-2026-10-23.md`。
 
