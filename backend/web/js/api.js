@@ -30,7 +30,7 @@
     extensions: [],
     students: [],
     stats: { totalApplications: 0, approved: 0, completed: 0, currentOverdue: 0 },
-    admin: { users: [], classes: [], bindings: [], configs: [], stats: {}, overview: {} }
+    admin: { users: [], classes: [], bindings: [], configs: [], stats: {}, overview: {}, wxAppeals: [] }
   };
 
   /** 当前登录角色：TEACHER 或 ADMIN，决定菜单和数据源 */
@@ -153,7 +153,9 @@
       get('/admin/stats'),
       // 概览失败不阻塞整个后台：即使这个接口还没上线（后端未重启），
       // 也应该能进到其他页面，只是概览页显示空数据
-      get('/admin/overview').catch(function () { return null; })
+      get('/admin/overview').catch(function () { return null; }),
+      // 微信解绑申诉：后端未升级时（老版本没有这个端点）不应拖垮整个后台
+      get('/admin/wx-appeals?page=1&size=100').catch(function () { return null; })
     ]).then(function (r) {
       var me = r[0] || {};
       setStore({
@@ -179,7 +181,8 @@
           bindings: r[3] || [],
           configs: r[4] || [],
           stats: r[5] || {},
-          overview: r[6] || {}
+          overview: r[6] || {},
+          wxAppeals: (r[7] && r[7].list) || []
         }
       });
       return window.STORE;

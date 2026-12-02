@@ -83,6 +83,12 @@ Token 有效期：7 天（毕设简化，不做 refresh token）
 | 42202 | 422 | 定位校验未通过（距离超范围） |
 | 42203 | 422 | 核验记录不可处理（已关闭 / 已销假取代） |
 | 42204 | 422 | 班级未配置辅导员 |
+| 40905 | 409 | 微信绑定票据失效（过期 / 已用 / 篡改） |
+| 40906 | 409 | 当前微信已绑定其他账号 |
+| 40907 | 409 | 该学号已绑定其他微信（需申诉） |
+| 40908 | 409 | 该学号已有待审核的解绑申诉 |
+| 50201 | 502 | 微信接口调用失败（code 无效 / 已被使用 / 服务繁忙） |
+| 50301 | 503 | 微信登录未配置（缺 WECHAT_APPID / WECHAT_SECRET） |
 | 50000 | 500 | 服务器内部错误 |
 
 ### 1.5 分页与排序
@@ -186,6 +192,14 @@ Token 有效期：7 天（毕设简化，不做 refresh token）
 | 51 | POST | /teacher/notifications/{id}/read | 教师 | 标记通知已读 |
 | 52 | GET | /admin/overview | 管理员 | 管理端概览 |
 | 53 | GET | /admin/applications | 管理员 | 全校申请列表 |
+| 54 | POST | /auth/wx-login | 公开 | 微信登录（code 换 openid） |
+| 55 | POST | /auth/wx-bind | 公开 | 首次绑定学号 |
+| 56 | POST | /auth/wx-unbind | 学生 | 主动解绑微信 |
+| 57 | POST | /auth/wx-appeal | 公开 | 换微信申诉 |
+| 58 | GET | /admin/wx-appeals | 管理员 | 解绑申诉列表 |
+| 59 | POST | /admin/wx-appeals/{id}/approve | 管理员 | 通过并改绑 |
+| 60 | POST | /admin/wx-appeals/{id}/reject | 管理员 | 驳回申诉 |
+| 61 | DELETE | /admin/users/{id}/wx-binding | 管理员 | 强制解绑某账号微信 |
 
 ---
 
@@ -313,6 +327,95 @@ GET /api/v1/common/dictionaries
 > 详情接口的 `actions` 枚举：`CHECKIN`（销假）/ `EXTENSION`（续假）/ `WITHDRAW`（撤回）/ `CANCEL`（取消）/ `MANUAL_REVIEW`（申请人工核验）。
 
 ---
+
+### 3.5 微信登录
+
+```text
+POST /api/v1/auth/wx-login
+权限：公开
+请求：{ "code": "wx.login 返回的临时凭证" }
+```
+
+响应 `data`（**两种都是 code=0**）：
+
+已绑定：
+
+```json
+{
+  "state": "BOUND",
+  "token": "eyJhbGciOi...",
+  "expiresIn": 604800,
+  "user": { "id": 3, "username": "2023001001", "role": "STUDENT", "realName": "李同学" }
+}
+```
+
+未绑定（首次使用 / 换了微信）：
+
+```json
+{
+  "state": "UNBOUND",
+  "bindTicket": "eyJhbGciOi...",
+  "devMock": false
+}
+```
+
+- **未绑定不是错误**：它是首次使用的正常入口。返回 4xx 的话小程序请求层会把 401 当"登录失效"直接跳登录页，绑定表单出不来。
+- `code` 只能由服务端拿去调 `auth.code2Session` 换 openid，**前端传 openid 一律忽略**。
+- `bindTicket` 有效期 5 分钟、一次性，只承载 openid，不含账号信息。
+- `devMock` 仅开发态（后端配置了 `campus-leave.wechat.mock-openid`）为 true，前端据此显示调试用的账号密码入口。
+- 该微信已绑定的账号被停用 → 40103；绑定的不是学生账号 → 40001；后端未配 AppID/Secret → 50301；微信接口报错 → 50201。
+
+### 3.6 首次绑定学号
+
+```text
+POST /api/v1/auth/wx-bind
+权限：公开（凭 bindTicket）
+请求：{ "bindTicket": "...", "studentNo": "2023001001", "password": "******" }
+```
+
+响应 `data`：与 3.5 的 BOUND 结构完全相同（建绑定 + 直接下发 token）。
+
+错误：
+
+| 码 | 场景 |
+|---|---|
+| 40905 | 票据过期 / 已用过 / 被篡改 |
+| 40104 | 学号或密码错误（与账号密码登录同码，防枚举学号） |
+| 40906 | 当前微信已绑定其他账号 |
+| 40907 | 该学号已绑定其他微信（换微信 → 走 3.8 申诉） |
+| 40001 | 非学生账号 / 参数缺失 |
+| 40103 | 账号已禁用 |
+
+- 学号即 `user.username`（与 3.1 同一口径），不查 `student_profile`。
+- 失败计数按 **openid** 计（10 次 / 5 分钟 → 40105），不按 IP —— 宿舍共用 NAT 出口会互相牵连。
+- 票据只在绑定**成功**时作废，输错密码可在同一张票据上重试。
+
+### 3.7 主动解绑微信
+
+```text
+POST /api/v1/auth/wx-unbind
+权限：已登录（学生本人）
+请求：{ "password": "******" }
+响应：code=0
+```
+
+- 必须再输一次密码：只凭 token 就能解绑，等于手机被同事拿到就能把微信踢下线。
+- 解绑后该微信下次进入回到 `UNBOUND`；已签发的 token **不受影响**（JWT 是账号凭证，不是微信凭证）。
+- 错误：40104 密码不正确；40001 当前账号未绑定微信。
+
+### 3.8 换微信申诉
+
+```text
+POST /api/v1/auth/wx-appeal
+权限：公开（凭 bindTicket）
+请求：{ "bindTicket": "...", "studentNo": "2023001001", "password": "******", "reason": "换了手机号" }
+响应：code=0（提交成功，等待管理员审核）
+```
+
+- 触发场景：新微信查到 `UNBOUND`，但学号已被旧微信占用（40907）。
+- 学号密码只用于**证明申诉人知道密码**，不签发任何令牌。
+- 同一学号同时只允许一条 `PENDING` 申诉（40908），由数据库生成列唯一索引兜底。
+- 错误：40905 票据失效；40906 当前微信已绑定其他账号；40908 已有待审申诉；40001 该学号尚未绑定（直接绑即可）。
 
 ## 4. 文件上传
 
@@ -982,6 +1085,30 @@ GET /api/v1/admin/applications?scope=pending|done|all&review=PENDING_REVIEW&keyw
 > 7.6 / 7.7 是后台概览页与全校列表页的支撑接口，原稿没有规划。管理端只读，**不提供审批/核验动作**（审批归辅导员，见 §6）。
 
 ---
+
+### 7.5 微信绑定与申诉
+
+```text
+GET    /api/v1/admin/wx-appeals?status=PENDING&page=1&size=20   权限：管理员
+POST   /api/v1/admin/wx-appeals/{id}/approve                    权限：管理员
+POST   /api/v1/admin/wx-appeals/{id}/reject   { "note": "..." }  权限：管理员
+DELETE /api/v1/admin/users/{id}/wx-binding                      权限：管理员
+```
+
+`wx-appeals` 列表项：
+
+```json
+{
+  "id": 5, "userId": 4, "studentNo": "2023001001", "realName": "李同学",
+  "className": "计算机科学与技术1班", "reason": "换了新手机，旧微信不再使用",
+  "status": "PENDING", "reviewNote": "", "createdAt": "2026-12-02 22:56"
+}
+```
+
+- **approve**：同一事务内「删旧绑 → 建新绑 → 改状态」，学生下次进小程序直接到首页；旧微信立即失效。若申诉人的新微信在此期间已绑到别的学号 → 40906。
+- **reject**：只改状态，绑定不动。已处理的申诉再次审核 → 40901。
+- **DELETE /admin/users/{id}/wx-binding**：学生线下找来的运维入口，语义与申诉通过相同（只解绑，不代绑）。
+- 账号列表（7.1）每行新增 `wxBound` 字段（教师/管理员恒为 false）。
 
 ## 8. 状态守卫与业务规则映射
 

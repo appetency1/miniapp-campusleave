@@ -63,6 +63,14 @@
       <text class="row__l">修改密码</text>
       <text class="row__v row__v--sm">去修改 ›</text>
     </view>
+    <view wx:if="{{wxBound}}" class="row" bindtap="onUnbindWx" hover-class="is-active">
+      <text class="row__l">微信登录</text>
+      <text class="row__v row__v--sm">已绑定 · 解绑 ›</text>
+    </view>
+    <view wx:else class="row">
+      <text class="row__l">微信登录</text>
+      <text class="row__v row__v--sm">未绑定</text>
+    </view>
   </view>
 
   <view class="sec">

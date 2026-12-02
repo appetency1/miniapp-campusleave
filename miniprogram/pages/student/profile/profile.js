@@ -10,7 +10,7 @@
  * 注意 JWT 是无状态的，服务端没有"会话"可销毁，
  * 所以退出就是客户端删 token（后端 /auth/logout 仅占位）。
  */
-const { get, put } = require('../../../utils/request')
+const { get, put, post } = require('../../../utils/request')
 const { getToken, getUser, clearAuth } = require('../../../utils/auth')
 
 Page({
@@ -22,6 +22,8 @@ Page({
     counselorName: '',
     emergencyContact: '',
     emergencyPhone: '',
+    /** 当前账号是否绑定了微信（决定「微信登录」行显示解绑还是未绑定） */
+    wxBound: false,
     stats: {
       totalApplications: 0,
       completed: 0,
@@ -82,6 +84,15 @@ Page({
     } catch (err) {
       // 静默失败：缓存的姓名/学号仍可显示，不至于整页空白
     }
+
+    // 微信绑定状态单独问一次（/student/home 没有这个字段）。
+    // 拿不到就不显示解绑入口，不影响本页其它内容。
+    try {
+      const me = await get('/auth/me')
+      this.setData({ wxBound: !!me.wxBound })
+    } catch (e) {
+      // ignore
+    }
   },
 
   /**
@@ -134,6 +145,49 @@ Page({
   /** 去修改密码（独立页面：三个输入框，弹窗链式太难受） */
   onChangePassword() {
     wx.navigateTo({ url: '/pages/student/password/password' })
+  },
+
+  /**
+   * 解绑微信（03_API §3.6）。
+   *
+   * 必须再输一次密码：只凭 token 就能解绑的话，手机被同事拿到就能把微信踢下线。
+   * 解绑后本地登录态立即清掉 —— 学生解绑的目的就是"换微信"，不退出会让人以为
+   * 旧微信还能用。
+   */
+  onUnbindWx() {
+    if (!this.data.wxBound) return
+    if (!wx.canIUse('showModal.object.editable')) {
+      wx.showToast({ title: '当前微信版本不支持，请升级', icon: 'none' })
+      return
+    }
+    wx.showModal({
+      title: '解绑微信',
+      content: '',
+      editable: true,
+      placeholderText: '请输入登录密码',
+      confirmText: '解绑',
+      confirmColor: '#B23A28',
+      success: async (res) => {
+        if (!res.confirm) return
+        const pwd = (res.content || '').trim()
+        if (!pwd) {
+          wx.showToast({ title: '请输入密码', icon: 'none' })
+          return
+        }
+        try {
+          await post('/auth/wx-unbind', { password: pwd })
+          clearAuth()
+          wx.showModal({
+            title: '已解绑',
+            content: '请用新的微信重新进入小程序并绑定学号。',
+            showCancel: false,
+            success: () => wx.reLaunch({ url: '/pages/login/login' })
+          })
+        } catch (e) {
+          wx.showToast({ title: e.message || '解绑失败', icon: 'none' })
+        }
+      }
+    })
   },
 
   /** 退出登录：二次确认，避免误触 */

@@ -784,6 +784,16 @@
             }
           },
           {
+            // 只有学生会有微信绑定；教师/管理员永远显示 "—"
+            label: '微信', width: 84, render: function (u) {
+              if (u.role !== 'STUDENT') return el('span', { class: 'page-meta', text: '—' });
+              return el('span', {
+                class: 'tag ' + (u.wxBound ? 'tag--ok' : 'tag--quiet'),
+                text: u.wxBound ? '已绑定' : '未绑定'
+              });
+            }
+          },
+          {
             label: '操作', width: 170, align: 'right', render: function (u) {
               var wrap = el('div', { class: 'row-acts' });
               wrap.appendChild(el('button', {
@@ -793,6 +803,15 @@
                   openResetPwd(u);
                 }
               }));
+              if (u.role === 'STUDENT' && u.wxBound) {
+                wrap.appendChild(el('button', {
+                  class: 'link-btn', attrs: { type: 'button' }, text: '解绑微信',
+                  onClick: function (e) {
+                    e.stopPropagation();
+                    unbindWx(u);
+                  }
+                }));
+              }
               wrap.appendChild(el('button', {
                 class: 'link-btn ' + (u.status === 'ACTIVE' ? 'link-btn--danger' : ''),
                 attrs: { type: 'button' },
@@ -812,6 +831,21 @@
 
     function roleLabel(r) {
       return r === 'STUDENT' ? '学生' : r === 'TEACHER' ? '教师' : '管理员';
+    }
+
+    /**
+     * 强制解绑微信（03_API §7.5）。
+     *
+     * 用于学生线下找来的场景。注意：解绑后学生下次进入小程序会回到「未绑定」，
+     * 如果他的旧微信还在用，等于旧微信也失效 —— 所以必须先确认再执行。
+     */
+    function unbindWx(u) {
+      var ok = window.confirm(
+        '确认解绑 ' + u.realName + '（' + u.username + '）的微信？\n\n' +
+        '解绑后该微信下次进入小程序需要重新绑定学号。'
+      );
+      if (!ok) return;
+      act(api.del('/admin/users/' + u.id + '/wx-binding'), '已解绑');
     }
 
     function toggleUser(u) {
@@ -1482,5 +1516,132 @@
       ],
       rows: all
     }));
+  };
+
+  /* ================= 1.6 微信解绑申诉 ================= */
+
+  /**
+   * 换微信申诉审核（03_API §7.5）。
+   *
+   * 背景：微信与学号 1:1 绑定，学生换微信后旧微信失效、新微信进不来（学号已被占）。
+   * 允许"学号+密码就能覆盖旧绑定"等于谁拿到密码谁就能踢人，所以改成申诉 + 人工审核。
+   * 通过 = 同一事务里删旧绑 + 建新绑，学生下次进小程序直接进首页。
+   */
+  ADMIN.pages.adminWxAppeals = function (page) {
+    page.className = 'page page--scroll';
+    var all = (window.STORE.admin && window.STORE.admin.wxAppeals) || [];
+    var state = { status: 'PENDING' };
+
+    page.appendChild(ui.pageHead({
+      title: '微信申诉',
+      right: [el('div', { class: 'page-meta', text: '共 ' + all.length + ' 条' })]
+    }));
+
+    page.appendChild(statStrip([
+      { label: '待审核', value: all.filter(function (r) { return r.status === 'PENDING'; }).length, warn: true },
+      { label: '已通过', value: all.filter(function (r) { return r.status === 'APPROVED'; }).length },
+      { label: '已驳回', value: all.filter(function (r) { return r.status === 'REJECTED'; }).length }
+    ]));
+
+    var bar = el('div', { class: 'tbl-toolbar' });
+    var seg = el('div', { class: 'seg' });
+    [
+      { key: 'PENDING', label: '待审核' },
+      { key: 'APPROVED', label: '已通过' },
+      { key: 'REJECTED', label: '已驳回' },
+      { key: '', label: '全部' }
+    ].forEach(function (f) {
+      seg.appendChild(el('button', {
+        class: 'seg-item' + (f.key === state.status ? ' is-on' : ''),
+        attrs: { type: 'button' },
+        dataset: { key: f.key },
+        text: f.label,
+        onClick: function (e) {
+          state.status = f.key;
+          Array.prototype.forEach.call(seg.children, function (n) {
+            n.classList.toggle('is-on', n.dataset.key === f.key);
+          });
+          paint();
+        }
+      }));
+    });
+    bar.appendChild(seg);
+    bar.appendChild(el('span', {
+      class: 'page-meta',
+      text: '通过即改绑：旧微信立即失效，学生用新微信进入直接到首页'
+    }));
+    page.appendChild(bar);
+
+    var box = el('div', { class: 'tbl-wrap' });
+    page.appendChild(box);
+
+    function paint() {
+      var rows = all.filter(function (r) {
+        return !state.status || r.status === state.status;
+      });
+      box.innerHTML = '';
+      if (!rows.length) {
+        box.appendChild(ui.empty({
+          title: '没有待审核的申诉。',
+          note: '学生换微信后会在小程序登录页提交申诉，这里会实时出现。'
+        }));
+        return;
+      }
+      box.appendChild(ui.table({
+        rowKey: 'id',
+        cols: [
+          { label: '提交时间', width: 118, render: function (r) { return el('span', { class: 'mono', text: r.createdAt }); } },
+          { label: '学号', width: 116, render: function (r) { return el('span', { class: 'mono', text: r.studentNo || '—' }); } },
+          { label: '姓名', width: 84, key: 'realName' },
+          { label: '班级', width: 160, render: function (r) { return r.className || '—'; } },
+          { label: '说明', render: function (r) { return r.reason || '—'; } },
+          {
+            label: '状态', width: 84, render: function (r) {
+              var cls = r.status === 'APPROVED' ? 'tag--ok' : (r.status === 'REJECTED' ? 'tag--quiet' : 'tag');
+              var txt = r.status === 'PENDING' ? '待审核' : (r.status === 'APPROVED' ? '已通过' : '已驳回');
+              return el('span', { class: 'tag ' + cls, text: txt });
+            }
+          },
+          {
+            label: '操作', width: 170, align: 'right', render: function (r) {
+              var wrap = el('div', { class: 'row-acts' });
+              if (r.status !== 'PENDING') {
+                wrap.appendChild(el('span', { class: 'page-meta', text: r.reviewNote || '—' }));
+                return wrap;
+              }
+              wrap.appendChild(el('button', {
+                class: 'link-btn', attrs: { type: 'button' }, text: '通过并改绑',
+                onClick: function (e) { e.stopPropagation(); approve(r); }
+              }));
+              wrap.appendChild(el('button', {
+                class: 'link-btn link-btn--danger', attrs: { type: 'button' }, text: '驳回',
+                onClick: function (e) { e.stopPropagation(); reject(r); }
+              }));
+              return wrap;
+            }
+          }
+        ],
+        rows: rows
+      }));
+    }
+
+    function approve(r) {
+      var ok = window.confirm(
+        '确认通过？\n\n' + (r.realName || '') + '（' + (r.studentNo || '') + '）将改绑到申诉时使用的新微信，\n' +
+        '旧微信立即无法再登录小程序。'
+      );
+      if (!ok) return;
+      act(api.post('/admin/wx-appeals/' + r.id + '/approve', {}), '已通过，学号已改绑到新微信');
+    }
+
+    function reject(r) {
+      openForm('驳回申诉 · ' + (r.realName || ''), [
+        { key: 'note', label: '驳回理由', placeholder: '如：无法确认本人身份，请到辅导员处核实' }
+      ], '确认驳回', function (v) {
+        return act(api.post('/admin/wx-appeals/' + r.id + '/reject', { note: v.note }), '已驳回');
+      });
+    }
+
+    paint();
   };
 })();

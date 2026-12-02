@@ -193,3 +193,38 @@
   font-size: 26rpx;
   color: var(--ink-4);
 }
+
+/* ==================== 微信登录（V1.3 新增） ==================== */
+/* 引导语：比 tip 更靠前，承担"这一段要干什么"的说明职责 */
+.lead {
+  margin-bottom: 40rpx;
+  font-size: 30rpx;
+  line-height: 1.7;
+  color: var(--ink-2, var(--ink-3));
+}
+
+/* 文字链接：不做成按钮，避免和主操作抢注意力 */
+.link {
+  margin-top: 32rpx;
+  text-align: center;
+  font-size: 28rpx;
+  color: var(--accent-600);
+  letter-spacing: 0.04em;
+}
+.link--muted {
+  margin-top: 18rpx;
+  color: var(--ink-4);
+  font-size: 26rpx;
+}
+
+/* 多行输入（申诉说明）：仍然只用底线，不画框 */
+.field__ta {
+  width: 100%;
+  min-height: 88rpx;
+  padding: 8rpx 0 12rpx;
+  font-size: 32rpx;
+  line-height: 1.6;
+  color: var(--ink);
+  background: transparent;
+  box-sizing: border-box;
+}

@@ -217,7 +217,16 @@
       items: [
         { key: 'admin-students', label: '学生管理', icon: 'nav-person', href: '#/admin/students' },
         { key: 'admin-teachers', label: '教师管理', icon: 'nav-people', href: '#/admin/teachers' },
-        { key: 'admin-classes', label: '班级管理', icon: 'nav-team', href: '#/admin/classes' }
+        { key: 'admin-classes', label: '班级管理', icon: 'nav-team', href: '#/admin/classes' },
+        {
+          key: 'admin-wx-appeals', label: '微信申诉', icon: 'nav-shield', href: '#/admin/wx-appeals',
+          // 待审核数量直接显示在菜单上：换微信的学生进不来小程序，这里是唯一的处理入口
+          count: function () {
+            var a = (window.STORE && window.STORE.admin && window.STORE.admin.wxAppeals) || [];
+            return a.filter(function (r) { return r.status === 'PENDING'; }).length;
+          },
+          alert: true
+        }
       ]
     },
     {
@@ -258,6 +267,7 @@
     if (p.indexOf('/admin/teachers') === 0) return 'admin-teachers';
     if (p.indexOf('/admin/users') === 0) return 'admin-users';
     if (p.indexOf('/admin/classes') === 0) return 'admin-classes';
+    if (p.indexOf('/admin/wx-appeals') === 0) return 'admin-wx-appeals';
     if (p.indexOf('/admin/bindings') === 0) return 'admin-classes';
     if (p.indexOf('/admin/rules') === 0) return 'admin-rules';
     if (p.indexOf('/admin/configs') === 0) return 'admin-configs';
@@ -766,6 +776,7 @@
     router.on('/admin/students', ADMIN.pages.adminStudents);
     router.on('/admin/teachers', ADMIN.pages.adminTeachers);
     router.on('/admin/classes', ADMIN.pages.adminClasses);
+    router.on('/admin/wx-appeals', ADMIN.pages.adminWxAppeals);
     router.on('/admin/bindings', ADMIN.pages.adminBindings);
     router.on('/admin/configs', ADMIN.pages.adminConfigs);
     /* 三个菜单共用一套列表组件，靠 URL 区分取哪份数据 */

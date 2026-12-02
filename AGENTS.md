@@ -44,6 +44,7 @@ backend/src/main/java/com/campusleave/
   security/  JwtUtil / JwtAuthFilter（验签 + 查库确认 status）/ LoginAttemptService（登录限流）
              LoginUser / UserContext / CurrentUser（内含 requireRole）
   auth/ student/ teacher/ admin/     按端分包的 Controller + Service
+             auth/ 额外有 WeChatClient（code2Session）/ BindTicketStore（5 分钟一次性票据）
   domain/    entity(12) / enums(UserRole) / mapper(12)
              业务状态用 String 常量（无 Status 枚举类）
   service/   CommonController（字典接口）· DictService
@@ -67,6 +68,10 @@ design/ docs/ outputs/ reviews/ archive/
 - **数据库**：按序执行 `sql/V1.0__schema.sql` → `V1.0__seed.sql` → `V1.1__seed_demo.sql`；`application-dev.yml` 连接信息改本机（该文件被 `.gitignore` 排除，**绝不入库**）。
 - **小程序**：微信开发者工具打开项目根目录；`miniprogram/utils/config.js` 的 IP 改局域网地址，真机调试；不勾「不校验合法域名」就连不上本地后端。
 - **API 探测必须带 `--noproxy '*'`**（本机代理会 502）。
+- **微信登录（M6）**：真实环境需环境变量 `WECHAT_APPID` / `WECHAT_SECRET`（**绝不入库**，仓库公开）。
+  本地开发默认走 mock：`application-dev.yml` 里 `campus-leave.wechat.mock-openid: mock_local`，
+  openid 固定为 `mock_local:<mockKey>`，不用连微信服务器。真机调试前删掉该行、配真实值，
+  才能验证真的 `code2session`。**prod profile 下 mock 非空会启动即失败**（`WeChatClient` 构造器检查）。
 
 ## 5. 后端硬约定（评审反复强调）
 
@@ -119,7 +124,8 @@ design/ docs/ outputs/ reviews/ archive/
 
 ## 10. 测试与回归
 
-- 改后端接口 / 字段后必跑：`scripts/e2e_probe.py`（主链路 20 项）、`scripts/e2e_deep.py`（销假/核验/续假 28 项）、`scripts/web_probe.py`（后台 18 项）；全绿后再跑 `scripts/reseed_demo.py` 恢复演示数据。
+- 改后端接口 / 字段后必跑：`scripts/e2e_probe.py`（主链路 20 项）、`scripts/e2e_deep.py`（销假/核验/续假 28 项）、`scripts/web_probe.py`（后台 18 项）、`scripts/wx_probe.py`（微信登录 27 项）；全绿后再跑 `scripts/reseed_demo.py` 恢复演示数据。
+- `wx_probe.py` 依赖后端 dev mock；它自己会清理 `mock_local:probe*` 的绑定与申诉，跑完不需要额外重置。
 - 探针 FAIL 先确认断言（字段名/路径）是否过时，再判代码。已知断言坑：教师详情用 `id`/`effective`，逾期接口 `/teacher/applications/overdue`。
 - 交付前自查：`mvn -q -DskipTests package` 通过 + 探针全绿 + 后端日志无异常堆栈。
 
@@ -135,6 +141,8 @@ design/ docs/ outputs/ reviews/ archive/
 | **部分修复 2026-11-19** | 管理端仍是内存切片（未改 DB 分页）；`api.js` 的 `size=200 → 100`，超限时页头显示真实总数，不再静默截断 | `AdminService.java:663-687` |
 | P2 | 幂等键未实现：小程序会发 `Idempotency-Key` 头，后端没有对应处理 | `StudentCommandController` |
 | P2 | 无单元测试（`src/test` 不存在），只有 66 项接口探针 | — |
+| **待验证 2026-12-02** | 微信登录真机链路未验：探针只能跑 mock（`mockKey` 模拟 openid），真 `code2session` 需要真实 `WECHAT_SECRET` + 真机/开发者工具 | `auth/WeChatClient.java` |
+| **待验证 2026-12-02** | `cli preview` 编译校验未跑通（微信开发者工具登录态过期，报 code 10），小程序改动只过了 `node --check` | `miniprogram/pages/login` |
 
 详情与实测命令：`reviews/security-perf-audit-2026-10-23.md`。
 
