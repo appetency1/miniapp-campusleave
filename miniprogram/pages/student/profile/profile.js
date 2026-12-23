@@ -13,10 +13,18 @@
 const { get, put, post } = require('../../../utils/request')
 const { getToken, getUser, clearAuth } = require('../../../utils/auth')
 
+/** 印章首字：取姓名第一个字，空则用「我」 */
+function initialOf(name) {
+  const s = String(name || '').trim()
+  return s ? s.charAt(0) : '我'
+}
+
 Page({
   data: {
     statusBarHeight: 20,
     realName: '',
+    /** 学生证卡印章上的首字 */
+    initial: '我',
     studentNo: '',
     className: '',
     counselorName: '',
@@ -42,6 +50,7 @@ Page({
     this.setData({
       statusBarHeight: info.statusBarHeight || 20,
       realName: cached.realName || '',
+      initial: initialOf(cached.realName),
       studentNo: cached.username || ''
     })
   },
@@ -67,8 +76,10 @@ Page({
       const d = await get('/student/home')
       const student = d.student || {}
       const stats = d.stats || {}
+      const name = student.realName || this.data.realName
       this.setData({
-        realName: student.realName || this.data.realName,
+        realName: name,
+        initial: initialOf(name),
         studentNo: student.studentNo || this.data.studentNo,
         className: student.className || '',
         counselorName: student.counselorName || '',
