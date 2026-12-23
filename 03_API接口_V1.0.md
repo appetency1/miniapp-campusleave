@@ -106,7 +106,7 @@ Token 有效期：7 天（毕设简化，不做 refresh token）
 
 | 场景 | 机制 |
 |---|---|
-| 创建申请 / 续假 | 请求头 `Idempotency-Key: <uuid>`，服务端 10 分钟内同键返回首次结果；否则按 `(student_id, leave_scene, start_time, end_time)` 查重 |
+| 创建申请 / 续假 | 请求头 `Idempotency-Key: <uuid>`（可选，推荐带）。V1.5 起服务端 10 分钟内同键回放首次成功响应（`idempotency_record` 表，键 = user_id + scope + key）；不带 / 过期 / 换键仍按 `(student_id, leave_scene, start_time, end_time)` 查重（时间重叠 40903） |
 | 审批 / 销假 / 核验 | 条件更新 `WHERE status='...'`，`affected_rows=0` → 40901 |
 | 提交申请时间冲突 | 事务内 `SELECT ... FOR UPDATE` 锁学生行后复查，冲突 → 40903 |
 | 续假并发 | `pending_app_id` 唯一键拦截第二条 PENDING → 40902 |
@@ -504,7 +504,7 @@ GET /api/v1/student/home
 ```text
 POST /api/v1/student/applications
 权限：STUDENT（仅本人）
-请求头：Idempotency-Key: <uuid>（必填）
+请求头：Idempotency-Key: <uuid>（可选；建议带，10 分钟内同键返回首次结果）
 ```
 
 请求：
@@ -701,7 +701,7 @@ POST /api/v1/student/applications/{id}/checkin/manual-review
 ```text
 POST /api/v1/student/applications/{id}/extensions
 权限：本人；前置：effective_status ∈ {IN_PROGRESS, OVERDUE}
-请求头：Idempotency-Key
+请求头：Idempotency-Key（可选，语义同 5.2）
 ```
 
 请求：
@@ -1099,6 +1099,7 @@ GET /api/v1/admin/applications?scope=pending|done|all&review=PENDING_REVIEW&keyw
 - `review=PENDING_REVIEW` 只给"有人工核验待处理"的申请（管理端异常核验页用）。
 - `keyword` 匹配学生姓名 / 学号 / 班级。
 - 列表行比教师端多带 `needReview`、`approvedByName`、`cancelReason`。
+- 分页在数据库完成（`selectPage`，2026-12-23 起；此前为全表加载 + 内存切片）；关键词先把姓名/学号/班级名解析成学生 id 再过滤，只加载本页关联数据。
 
 > 7.6 / 7.7 是后台概览页与全校列表页的支撑接口，原稿没有规划。管理端只读，**不提供审批/核验动作**（审批归辅导员，见 §6）。
 
