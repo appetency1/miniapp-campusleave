@@ -10,7 +10,7 @@
  *
  * 交互约定：点一条消息 → 标记已读 → 立即更新本地状态（不整页重刷），
  * 这样列表不会"跳一下"，体验更稳。
- * 向右拖动一行 → 露出左侧「删除」；同一时刻只允许开一行。
+ * 向左拖动一行 → 右侧露出「标为已读/未读」与「删除」；同一时刻只允许开一行。
  */
 const { get, post, request } = require('../../../utils/request')
 const { getToken } = require('../../../utils/auth')
@@ -27,8 +27,8 @@ Page({
     dragIdx: -1,
     dragging: false
   },
-  /** 行最多能右移多少 px（= 删除按钮宽度 160rpx，按屏宽换算） */
-  maxOffset: 80,
+  /** 行最多能左移多少 px（= 操作区宽度 300rpx，按屏宽换算，负数） */
+  maxOffset: 150,
   /** 当前展开的行下标（-1 = 没有） */
   openIdx: -1,
 
@@ -39,7 +39,7 @@ Page({
     }
     const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync()
     const w = info.windowWidth || 375
-    this.maxOffset = Math.round((160 / 750) * w)
+    this.maxOffset = -Math.round((300 / 750) * w)
     this.setData({ statusBarHeight: info.statusBarHeight || 20 })
   },
 
@@ -66,7 +66,7 @@ Page({
         businessType: m.businessType,
         isRead: m.isRead,
         timeText: this.relativeTime(m.createdAt),
-        /** 行右移的像素（0 = 收起） */
+        /** 行左移的像素（0 = 收起，负值 = 已展开操作区） */
         offsetX: 0
       }))
       const unread = messages.filter(m => !m.isRead).length
@@ -147,7 +147,7 @@ Page({
     }
   },
 
-  // ==================== 向右拖动删除 ====================
+  // ==================== 向左拖动：标为已读/未读、删除 ====================
 
   /** 设置某一行的右移量（path 写法避免整列表重渲染） */
   setOffset(idx, px) {
@@ -199,8 +199,8 @@ Page({
 
     tc.moved = true
     let off = tc.startOffset + dx
-    if (off < 0) off = 0
-    if (off > this.maxOffset) off = this.maxOffset
+    if (off > 0) off = 0
+    if (off < this.maxOffset) off = this.maxOffset
     this.setOffset(tc.idx, off)
   },
 
@@ -211,7 +211,7 @@ Page({
 
     if (tc.dir === 'x') {
       const off = this.data.list[tc.idx].offsetX || 0
-      const open = off > this.maxOffset * 0.4
+      const open = off < this.maxOffset * 0.4
       this.openIdx = open ? tc.idx : -1
       this.setOffset(tc.idx, open ? this.maxOffset : 0)
     }
@@ -221,6 +221,36 @@ Page({
     if (tc.moved) {
       this.justSwiped = true
       setTimeout(() => { this.justSwiped = false }, 300)
+    }
+  },
+
+  /**
+   * 切换已读/未读（左滑操作区第一个按钮）。
+   * 已读 → 标为未读（未读数 +1）；未读 → 标为已读（未读数 -1）。
+   */
+  async onToggleRead(e) {
+    const id = e.currentTarget.dataset.id
+    const idx = this.data.list.findIndex(m => m.id === id)
+    if (idx < 0) return
+
+    const toRead = !this.data.list[idx].isRead
+    try {
+      await post('/student/messages/' + id + (toRead ? '/read' : '/unread'))
+      const unread = toRead
+        ? Math.max(0, this.data.unread - 1)
+        : this.data.unread + 1
+      this.openIdx = -1
+      this.touch = null
+      this.setData({
+        ['list[' + idx + '].isRead']: toRead,
+        ['list[' + idx + '].offsetX']: 0,
+        unread
+      })
+      this.syncBadge(unread)
+    } catch (err) {
+      this.openIdx = -1
+      this.setOffset(idx, 0)
+      wx.showToast({ title: (err && err.message) || '操作失败', icon: 'none' })
     }
   },
 

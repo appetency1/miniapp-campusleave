@@ -704,6 +704,23 @@ public class StudentQueryService {
         notificationMapper.updateById(n);
     }
 
+    /**
+     * 标为未读（V1.5，消息页「向左滑 → 标为未读」）。
+     * 与 markRead 同口径：只能改自己的、已删的当不存在。
+     */
+    public void markUnread(Long id) {
+        Long userId = CurrentUser.requireUserId();
+        Notification n = notificationMapper.selectById(id);
+        if (n == null || !Objects.equals(n.getReceiverId(), userId)
+                || Integer.valueOf(1).equals(n.getDeleted())) {
+            throw new BizException(ErrorCode.NOT_FOUND);
+        }
+        Notification upd = new Notification();
+        upd.setId(id);
+        upd.setIsRead(0);
+        notificationMapper.updateById(upd);
+    }
+
     /** 全部已读 */
     public void markAllRead() {
         Long userId = CurrentUser.requireUserId();

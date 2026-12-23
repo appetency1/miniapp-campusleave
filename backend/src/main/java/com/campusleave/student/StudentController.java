@@ -77,6 +77,14 @@ public class StudentController {
         return Result.ok();
     }
 
+    /** 标为未读（V1.5，只能改自己的） */
+    @PostMapping("/messages/{id}/unread")
+    public Result<Void> markUnread(@PathVariable Long id) {
+        CurrentUser.requireRole("STUDENT");
+        queryService.markUnread(id);
+        return Result.ok();
+    }
+
     /** 全部已读 */
     @PostMapping("/messages/read-all")
     public Result<Void> markAllRead() {

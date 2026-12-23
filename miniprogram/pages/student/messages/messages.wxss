@@ -1,5 +1,5 @@
 /* pages/student/messages/messages.wxss
- * 消息页：白面卡内细线行 + 左侧未读竖线；支持右滑露出「删除」
+ * 消息页：白面卡内细线行 + 左侧未读竖线；左滑露出「标为已读/未读」与「删除」
  * 视觉沿用 app.wxss 的 .panel 与「我的」页的卡片行语言。
  */
 .page {
@@ -19,22 +19,13 @@
   padding-top: 40rpx;
   padding-bottom: 26rpx;
 }
-.head__l {
+.head__t {
   flex: 1;
   min-width: 0;
-}
-.head__t {
   font-size: 48rpx;
   line-height: 1.3;
   font-weight: 600;
   color: var(--ink);
-}
-.head__s {
-  margin-top: 8rpx;
-  font-size: 26rpx;
-  line-height: 1.45;
-  letter-spacing: 0.02em;
-  color: var(--ink-3);
 }
 
 /* 全部已读：有未读时是描边小按钮，没有未读时收起成纯文字 */
@@ -62,7 +53,7 @@
   padding: 0;
 }
 
-/* 行容器：裁掉右移后超出卡片的部分，删除按钮垫在下面 */
+/* 行容器：裁掉左移后超出卡片的部分，操作区垫在下面 */
 .swipe {
   position: relative;
   overflow: hidden;
@@ -71,19 +62,32 @@
   border-top: 1rpx solid var(--line);
 }
 
-.swipe__del {
+/* 操作区：贴在右侧，行左移后露出。两块各 150rpx，合计 300rpx（见 messages.js maxOffset） */
+.swipe__acts {
   position: absolute;
-  left: 0;
+  right: 0;
   top: 0;
   bottom: 0;
-  width: 160rpx;
+  display: none;
+  /* 收起时不渲染，避免行底 1px 缝隙里漏出按钮颜色 */
+}
+.swipe--open .swipe__acts {
+  display: flex;
+}
+.swipe__act {
+  width: 150rpx;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--red-600);
+  font-size: 28rpx;
+  letter-spacing: 0.04em;
   color: #FCFBF8;
-  font-size: 30rpx;
-  letter-spacing: 0.08em;
+}
+.swipe__act--read {
+  background: var(--accent-600);
+}
+.swipe__act--del {
+  background: var(--red-600);
 }
 
 .msg {
@@ -156,15 +160,6 @@
 }
 .msg--unread .msg__c {
   color: var(--ink-2);
-}
-
-/* 列表结束提示：很轻的一行，避免只有两条消息时下半屏空得没有交代 */
-.list-end {
-  margin-top: 30rpx;
-  text-align: center;
-  font-size: 24rpx;
-  letter-spacing: 0.08em;
-  color: var(--ink-4);
 }
 
 .retry {
