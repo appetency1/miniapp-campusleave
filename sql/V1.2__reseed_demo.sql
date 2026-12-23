@@ -48,9 +48,13 @@ DELETE FROM leave_checkin_log   WHERE application_id IN (SELECT id FROM leave_ap
 DELETE FROM leave_material      WHERE application_id IN (SELECT id FROM leave_application WHERE student_id IN (@stu1, @stu2));
 DELETE FROM leave_approval_log  WHERE application_id IN (SELECT id FROM leave_application WHERE student_id IN (@stu1, @stu2));
 DELETE FROM leave_extension     WHERE application_id IN (SELECT id FROM leave_application WHERE student_id IN (@stu1, @stu2));
+-- 删学生自己的通知 + 删因申请被删而悬空的通知（教师收到的"学生取消已批准请假"通知在这里）
 DELETE FROM notification        WHERE receiver_id IN (
     SELECT user_id FROM student_profile WHERE id IN (@stu1, @stu2));
 DELETE FROM leave_application   WHERE student_id IN (@stu1, @stu2);
+DELETE FROM notification
+ WHERE business_type = 'APPLICATION'
+   AND business_id NOT IN (SELECT id FROM leave_application);
 
 -- -------------------------------------------------------------
 -- 2. 李同学：1 条进行中 + 3 条已结束
