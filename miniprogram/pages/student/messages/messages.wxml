@@ -26,7 +26,13 @@
   <view wx:elif="{{!list.length}}" class="empty">暂时没有消息</view>
 
   <view wx:else class="msgs panel">
-    <view wx:for="{{list}}" wx:key="id" class="swipe {{item.offsetX < 0 ? 'swipe--open' : ''}}">
+    <view
+      wx:for="{{list}}"
+      wx:key="id"
+      id="sw-{{item.id}}"
+      class="swipe {{item.offsetX < 0 ? 'swipe--open' : ''}} {{item.collapsing ? 'swipe--removing' : ''}}"
+      style="{{item.height != null ? 'height:' + item.height + 'px;' : ''}}"
+    >
       <!-- 操作区：压在行下面，行左移后从右侧露出 -->
       <view class="swipe__acts">
         <view

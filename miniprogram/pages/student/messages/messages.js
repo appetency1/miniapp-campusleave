@@ -139,10 +139,32 @@ Page({
 
   // ==================== 向左拖动：标为已读/未读、删除 ====================
 
-  /** 设置某一行的右移量（path 写法避免整列表重渲染） */
-  setOffset(idx, px) {
+  /** 改某一行的一个字段（path 写法避免整列表重渲染） */
+  setRow(idx, field, value) {
     if (idx < 0) return
-    this.setData({ ['list[' + idx + '].offsetX']: px })
+    this.setData({ ['list[' + idx + '].' + field]: value })
+  },
+
+  /** 设置某一行的左移量 */
+  setOffset(idx, px) {
+    this.setRow(idx, 'offsetX', px)
+  },
+
+  /** 量一行当前的高度（删除收起动画的起点） */
+  measureRow(id) {
+    return new Promise((resolve) => {
+      if (!wx.createSelectorQuery) return resolve(0)
+      wx.createSelectorQuery()
+        .select('#sw-' + id)
+        .boundingClientRect((rect) => resolve(rect ? rect.height : 0))
+        .exec()
+    })
+  },
+
+  /** 从列表里真正移除一行（收起动画结束后调用） */
+  removeRow(id) {
+    const list = this.data.list.filter(m => m.id !== id)
+    this.setData({ list })
   },
 
   closeOpen() {
@@ -276,7 +298,10 @@ Page({
     }
   },
 
-  /** 删除一条消息：先删服务端，成功再从本地列表移除并同步角标 */
+  /**
+   * 删除一条消息：先删服务端，成功后做「量高度 → 收到 0 + 渐隐」的收起动画，
+   * 动画结束再从列表移除（下方消息会平滑上移，不会突然跳一行）。
+   */
   async onDelete(e) {
     const id = e.currentTarget.dataset.id
     const idx = this.data.list.findIndex(m => m.id === id)
@@ -285,13 +310,27 @@ Page({
     const msg = this.data.list[idx]
     try {
       await request('/student/messages/' + id, 'DELETE')
-      const list = this.data.list.filter(m => m.id !== id)
       const unread = msg.isRead ? this.data.unread : Math.max(0, this.data.unread - 1)
       this.openIdx = -1
       this.touch = null
-      this.setData({ list, unread })
+      this.setData({ unread })
       this.syncBadge(unread)
       wx.showToast({ title: '已删除', icon: 'none' })
+
+      const h = await this.measureRow(id)
+      if (h > 0) {
+        // 先把当前高度写成 px（无过渡，视觉不动），下一帧再收到 0，触发过渡
+        this.setRow(idx, 'height', h)
+        const collapse = () => {
+          this.setRow(idx, 'height', 0)
+          this.setRow(idx, 'collapsing', true)
+          setTimeout(() => this.removeRow(id), 260)
+        }
+        if (wx.nextTick) wx.nextTick(collapse)
+        else setTimeout(collapse, 16)
+      } else {
+        this.removeRow(id)
+      }
     } catch (err) {
       // 删除失败：把行收回去，避免"按钮还开着但消息还在"
       this.openIdx = -1

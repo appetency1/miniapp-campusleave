@@ -57,6 +57,12 @@
 .swipe {
   position: relative;
   overflow: hidden;
+  box-sizing: border-box;
+}
+/* 删除时的收起动画：高度从量出的 px 收到 0 + 渐隐（由 messages.js 驱动） */
+.swipe--removing {
+  opacity: 0;
+  transition: height 0.24s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.18s ease;
 }
 .swipe + .swipe {
   border-top: 1rpx solid var(--line);
@@ -82,6 +88,10 @@
   font-size: 28rpx;
   letter-spacing: 0.04em;
   color: #FCFBF8;
+  transition: opacity 0.16s ease;
+}
+.swipe__act:active {
+  opacity: 0.82;
 }
 .swipe__act--read {
   background: var(--accent-600);
@@ -97,7 +107,8 @@
   gap: 20rpx;
   padding: 28rpx 32rpx;
   background: var(--surface);
-  transition: transform 0.2s cubic-bezier(0.22, 0.8, 0.3, 1);
+  /* 松手吸附：轻微回弹的缓出曲线，比线性/强 ease-out 更"跟手归位" */
+  transition: transform 0.24s cubic-bezier(0.2, 0.9, 0.25, 1);
   will-change: transform;
 }
 /* 跟手拖动时去掉过渡，松手才回弹 / 吸附 */
@@ -115,6 +126,8 @@
   border-radius: 3rpx;
   background: transparent;
   margin-top: 6rpx;
+  /* 标已读 / 标未读时竖线渐隐渐显，而不是硬切 */
+  transition: background-color 0.22s ease;
 }
 .msg--unread .msg__bar {
   background: var(--accent-500);
@@ -140,6 +153,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color 0.22s ease;
 }
 .msg--unread .msg__t {
   color: var(--ink);
@@ -157,6 +171,7 @@
   font-size: 30rpx;
   line-height: 1.65;
   color: var(--ink-3);
+  transition: color 0.22s ease;
 }
 .msg--unread .msg__c {
   color: var(--ink-2);
