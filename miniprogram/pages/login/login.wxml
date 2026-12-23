@@ -1,35 +1,32 @@
 <!--
   pages/login/login.wxml —— 登录页（微信授权登录，V1.3）
 
-  四个阶段（phase）共用一套版式，只换表单区：
+  版式：品牌大字 → 表单区 → 底部校园线稿 + 刻度尺 → 接口脚注。
+  四个阶段（phase）共用骨架，只换表单区：
     wx        微信一键登录（进入页面自动尝试一次）
     bind      未绑定 → 输学号+密码建立绑定
     appeal    换了微信 → 提交解绑申诉（管理员审核后改绑）
     password  账号密码登录（仅开发调试 / 后端未配微信时的兜底）
-
-  视觉沿用定稿：刻度尺引子 + 衬线大字 + 底线输入框 + 墨色实心主按钮。
 -->
 <view class="wrap">
 
-  <!-- 品牌标记：刻度尺 -->
-  <view class="mark">
-    <view class="mark__ln"></view>
-    <view class="mark__ticks"></view>
-    <view class="mark__ticks2"></view>
-    <view class="mark__dot"></view>
+  <!-- 品牌 -->
+  <view class="brand">
+    <view class="brand__t">校园请假</view>
+    <view class="brand__s num">LA · 学生端</view>
   </view>
-
-  <view class="ttl">校园请假</view>
-  <view class="sub num">LA · 学生端</view>
 
   <!-- ========== 1. 微信一键登录 ========== -->
   <view wx:if="{{phase === 'wx'}}" class="form">
-    <view class="lead">用微信身份进入。首次使用需绑定学号，之后免密登录。</view>
+    <view class="lead">
+      <view>用微信身份进入。</view>
+      <view>首次使用需绑定学号，之后免密登录。</view>
+    </view>
 
-    <view wx:if="{{error}}" class="err">{{error}}</view>
+    <view wx:if="{{error}}" class="notice err">{{error}}</view>
 
     <button
-      class="btn login-btn {{loading ? 'btn--disabled' : ''}}"
+      class="btn btn--main {{loading ? 'btn--disabled' : ''}}"
       hover-class="is-active"
       loading="{{loading}}"
       disabled="{{loading}}"
@@ -37,7 +34,10 @@
     >{{loading ? '正在登录' : '微信一键登录'}}</button>
 
     <!-- 绑定页里也有申诉入口；这里放一份，方便"刚点进来就发现微信不对"的人 -->
-    <view class="link" bindtap="toAppeal">换了微信？提交解绑申诉</view>
+    <view class="link" bindtap="toAppeal">
+      <text class="link__q">换了微信？</text>
+      <text class="link__a">提交解绑申诉</text>
+    </view>
 
     <!-- 只在开发调试（后端 mock 开启）或后端未配置微信时出现 -->
     <view wx:if="{{devMock}}" class="link link--muted" bindtap="toPassword">开发调试：账号密码登录</view>
@@ -45,7 +45,10 @@
 
   <!-- ========== 2. 首次绑定学号 ========== -->
   <view wx:if="{{phase === 'bind'}}" class="form">
-    <view class="lead">第一次使用，请绑定你的学号。绑定后本微信免密进入。</view>
+    <view class="lead">
+      <view>第一次使用，请绑定你的学号。</view>
+      <view>绑定后本微信免密进入。</view>
+    </view>
 
     <view class="field {{focus === 'studentNo' ? 'field--on' : ''}}">
       <view class="field__lb">学号</view>
@@ -79,17 +82,20 @@
       />
     </view>
 
-    <view wx:if="{{error}}" class="err">{{error}}</view>
+    <view wx:if="{{error}}" class="notice err">{{error}}</view>
 
     <button
-      class="btn login-btn {{loading ? 'btn--disabled' : ''}}"
+      class="btn btn--main {{loading ? 'btn--disabled' : ''}}"
       hover-class="is-active"
       loading="{{loading}}"
       disabled="{{loading}}"
       bindtap="onBind"
     >{{loading ? '绑定中' : '绑定并进入'}}</button>
 
-    <view class="link" bindtap="toAppeal">这个学号已绑过别的微信？提交申诉</view>
+    <view class="link" bindtap="toAppeal">
+      <text class="link__q">这个学号已绑过别的微信？</text>
+      <text class="link__a">提交申诉</text>
+    </view>
     <view wx:if="{{devMock}}" class="link link--muted" bindtap="toPassword">开发调试：账号密码登录</view>
   </view>
 
@@ -145,17 +151,19 @@
       />
     </view>
 
-    <view wx:if="{{error}}" class="err">{{error}}</view>
+    <view wx:if="{{error}}" class="notice err">{{error}}</view>
 
     <button
-      class="btn login-btn {{loading ? 'btn--disabled' : ''}}"
+      class="btn btn--main {{loading ? 'btn--disabled' : ''}}"
       hover-class="is-active"
       loading="{{loading}}"
       disabled="{{loading}}"
       bindtap="onAppeal"
     >{{loading ? '提交中' : '提交申诉'}}</button>
 
-    <view class="link" bindtap="toBind">返回绑定</view>
+    <view class="link" bindtap="toBind">
+      <text class="link__a">返回绑定</text>
+    </view>
   </view>
 
   <!-- ========== 4. 账号密码登录（调试/兜底） ========== -->
@@ -191,32 +199,42 @@
         bindfocus="onFocus"
         bindblur="onBlur"
         data-name="password"
-        confirm-type="done"
-        bindconfirm="onPasswordLogin"
       />
     </view>
 
-    <view wx:if="{{error}}" class="err">{{error}}</view>
+    <view wx:if="{{error}}" class="notice err">{{error}}</view>
 
     <button
-      class="btn login-btn {{loading ? 'btn--disabled' : ''}}"
+      class="btn btn--main {{loading ? 'btn--disabled' : ''}}"
       hover-class="is-active"
       loading="{{loading}}"
       disabled="{{loading}}"
       bindtap="onPasswordLogin"
     >{{loading ? '登录中' : '登 录'}}</button>
 
-    <view class="link" bindtap="toWx">返回微信登录</view>
+    <view class="link" bindtap="toWx">
+      <text class="link__a">返回微信登录</text>
+    </view>
+
+    <!-- 演示账号：一键填充（毕设演示用）；长按这一行 → 切换后端地址 -->
+    <view class="demo" bindtap="fillDemo" bindlongpress="onServerTap">
+      <text class="demo__t num">演示账号</text>
+      <text class="demo__v num">{{demoText}}</text>
+    </view>
   </view>
 
-  <!-- 演示账号：一键填充（毕设演示用；仅调试登录阶段显示）
-       长按这一行 → 切换后端地址 -->
-  <view wx:if="{{phase === 'password'}}" class="demo" bindtap="fillDemo" bindlongpress="onServerTap">
-    <text class="demo__t num">演示账号</text>
-    <text class="demo__v num">{{demoText}}</text>
+  <!-- 校园线稿：页脚插画，压住页面下半的空 -->
+  <view class="stage {{phase !== 'wx' || error ? 'stage--compact' : ''}}">
+    <image class="stage__art" src="/assets/campus-ink.png" mode="widthFix" />
+    <!-- 刻度尺：校园落在这条尺上 -->
+    <view class="ground">
+      <view class="ground__ticks"></view>
+      <view class="ground__ticks2"></view>
+      <view class="ground__ln"></view>
+    </view>
   </view>
 
-  <!-- 当前接口地址：联调时一眼看到请求打到哪台机器 -->
+  <!-- 接口脚注（联调）：联调时一眼看到请求打到哪台机器，点击可切换 / 自动探测 -->
   <view class="api" bindtap="onServerTap">
     <text class="api__k">接口</text>
     <text class="api__v num">{{apiHost}}</text>

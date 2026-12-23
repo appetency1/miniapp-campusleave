@@ -1,223 +1,119 @@
 /* pages/login/login.wxss
- * 登录页 · 重设计稿 A「刻度尺引子」
- * 色板/字体/圆角沿用 formal-v2 定稿，只改构图与节奏。
- * 不用卡片、不用阴影、不用大圆角（这些在定稿里都被否决过）。
+ * 登录页 · 纸面报头版
+ *
+ * 视觉体系沿用 app.wxss 令牌（纸感 / 橄榄绿 / 无衬线 + 等宽数字）。
+ * 只改样式，不动文案与流程。
+ * 三个记忆点：
+ *   ① 品牌大字压在上半区，字重与留白撑起第一眼
+ *   ② 表单区整宽主按钮 + 错误提示走 .notice 色块（不再是散字）
+ *   ③ 页面下半用校园线稿 + 刻度尺收底，学校「站」在尺上
+ * 不用卡片、不用阴影、不用大圆角。
  */
 .wrap {
   min-height: 100vh;
   background: var(--paper);
-  /* 顶部留白：避开系统胶囊，再留出呼吸位 */
-  padding: 150rpx 40rpx 48rpx;
+  /* 顶部留白避开系统胶囊；底部含安全区 */
+  padding: 176rpx 40rpx calc(24rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
 }
 
-/* ==================== 刻度尺标记 ==================== */
-.mark {
-  position: relative;
-  height: 34rpx;
-  margin-bottom: 44rpx;
+/* ==================== 品牌 ==================== */
+.brand {
+  margin-top: 0;
 }
-
-/* 基线 */
-.mark__ln {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 1rpx;
-  background: var(--line-2);
-}
-
-/* 短刻度：12 等分 */
-.mark__ticks {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 16rpx;
-  background-image: linear-gradient(to right, rgba(21, 32, 46, 0.20) 1rpx, transparent 1rpx);
-  background-size: calc(100% / 12) 16rpx;
-  background-repeat: repeat-x;
-}
-
-/* 长刻度：6 等分，颜色更深 */
-.mark__ticks2 {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 30rpx;
-  background-image: linear-gradient(to right, rgba(21, 32, 46, 0.34) 1rpx, transparent 1rpx);
-  background-size: calc(100% / 6) 30rpx;
-  background-repeat: repeat-x;
-}
-
-/* 蓝点：此刻（放在 1/3 处） */
-.mark__dot {
-  position: absolute;
-  left: 33.3%;
-  bottom: -6rpx;
-  width: 12rpx;
-  height: 12rpx;
-  background: var(--accent-600);
-}
-/* 蓝点外圈的浅色方块（呼应首页刻度尺的指针造型） */
-.mark__dot::after {
-  content: "";
-  position: absolute;
-  left: -6rpx;
-  top: -6rpx;
-  width: 24rpx;
-  height: 24rpx;
-  background: var(--accent-600);
-  opacity: 0.16;
-}
-
-/* ==================== 标题 ==================== */
-.ttl {
-  font-family: -apple-system, "PingFang SC", "Helvetica Neue", system-ui, sans-serif;
-  font-size: 60rpx;
-  line-height: 1.2;
+.brand__t {
+  font-size: 72rpx;
+  line-height: 1.12;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
   color: var(--ink);
 }
-
-.sub {
-  margin-top: 14rpx;
-  font-size: 28rpx;
+.brand__s {
+  margin-top: 18rpx;
+  font-size: 24rpx;
   letter-spacing: 0.14em;
+  color: var(--ink-4);
+}
+
+/* ==================== 表单区 ==================== */
+.form {
+  margin-top: 88rpx;
+}
+
+.lead {
+  margin-bottom: 36rpx;
+  font-size: 30rpx;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+
+/* 错误提示：复用 app.wxss 的 .notice（红底色块），这里只调间距 */
+.err {
+  margin: 0 0 28rpx;
+}
+
+/* 主按钮：整宽、50pt 高，墨绿实心
+ * 必须写成 .btn.btn--main：小程序内置样式 button:not([size="mini"]){width:184px}
+ * 权重是 (0,1,1)，单写 .btn--main 会被压住 —— 真机上按钮只有 184px 宽就是这么来的 */
+.btn.btn--main {
+  width: 100%;
+  height: 100rpx;
+  margin-top: 8rpx;
+  padding: 0;
+  font-size: 32rpx;
+  letter-spacing: 0.06em;
+  line-height: 100rpx;
+}
+
+/* 文字链接：疑问用灰、动作用深绿，不用按钮避免抢主操作 */
+.link {
+  margin-top: 36rpx;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0;
+  font-size: 28rpx;
+  letter-spacing: 0.02em;
+}
+.link__q {
   color: var(--ink-3);
 }
-
-/* ==================== 表单 ==================== */
-.form {
-  margin-top: 64rpx;
+.link__a {
+  color: var(--accent-700);
+}
+.link--muted {
+  margin-top: 20rpx;
+  font-size: 24rpx;
+  color: var(--ink-4);
 }
 
+/* ==================== 输入项 ==================== */
 .field {
-  margin-bottom: 44rpx;
-  /* 只有底部 1rpx 线，聚焦时颜色变深 */
+  margin-bottom: 40rpx;
   border-bottom: 1rpx solid var(--line-2);
   transition: border-color 0.2s ease;
 }
 .field--on {
   border-bottom-color: var(--ink);
 }
-
 .field__lb {
-  font-size: 28rpx;
-  letter-spacing: 0.1em;
+  font-size: 26rpx;
+  letter-spacing: 0.08em;
   color: var(--ink-3);
-  margin-bottom: 8rpx;
+  margin-bottom: 6rpx;
 }
-
 .field__in {
-  height: 74rpx;
+  height: 76rpx;
   font-size: 36rpx;
   color: var(--ink);
-  /* 输入框本身不要背景和边框，让底线成为唯一分隔 */
   background: transparent;
 }
-
-/* placeholder 颜色（必须用 class，WXSS 不支持 input 的 ::placeholder） */
 .ph {
   color: var(--ink-4);
   font-size: 34rpx;
 }
-
-/* 错误提示 */
-.err {
-  margin: -12rpx 0 24rpx;
-  font-size: 30rpx;
-  color: var(--red-600);
-  line-height: 1.5;
-}
-
-/* 登录按钮：墨色实心，高 96rpx，圆角 12rpx(=6px) */
-.login-btn {
-  margin-top: 24rpx;
-  letter-spacing: 0.28em;
-  /* 覆盖小程序 button 默认样式 */
-  padding: 0;
-  line-height: 96rpx;
-}
-
-/* 底部说明 */
-.tip {
-  margin-top: 30rpx;
-  text-align: center;
-  font-size: 30rpx;
-  color: var(--ink-3);
-  line-height: 1.7;
-}
-
-/* ==================== 演示账号 ==================== */
-/* 贴在最底部：margin-top auto 把剩余空间推给它 */
-.demo {
-  margin-top: auto;
-  padding-top: 20rpx;
-  border-top: 1rpx dashed var(--line);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 14rpx;
-}
-.demo__t {
-  font-size: 28rpx;
-  color: var(--ink-4);
-  letter-spacing: 0.08em;
-}
-.demo__v {
-  font-size: 28rpx;
-  color: var(--ink-3);
-}
-
-/* 当前接口地址：极轻的一行，联调时看请求打到哪 */
-.api {
-  margin-top: 12rpx;
-  padding-bottom: 8rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10rpx;
-}
-.api__k {
-  font-size: 26rpx;
-  color: var(--ink-4);
-  letter-spacing: 0.08em;
-}
-.api__v {
-  font-size: 26rpx;
-  color: var(--ink-4);
-}
-
-/* ==================== 微信登录（V1.3 新增） ==================== */
-/* 引导语：比 tip 更靠前，承担"这一段要干什么"的说明职责 */
-.lead {
-  margin-bottom: 40rpx;
-  font-size: 30rpx;
-  line-height: 1.7;
-  color: var(--ink-2, var(--ink-3));
-}
-
-/* 文字链接：不做成按钮，避免和主操作抢注意力 */
-.link {
-  margin-top: 32rpx;
-  text-align: center;
-  font-size: 28rpx;
-  color: var(--accent-600);
-  letter-spacing: 0.04em;
-}
-.link--muted {
-  margin-top: 18rpx;
-  color: var(--ink-4);
-  font-size: 26rpx;
-}
-
-/* 多行输入（申诉说明）：仍然只用底线，不画框 */
 .field__ta {
   width: 100%;
   min-height: 88rpx;
@@ -227,4 +123,93 @@
   color: var(--ink);
   background: transparent;
   box-sizing: border-box;
+}
+
+/* ==================== 演示账号（仅 password 阶段） ==================== */
+.demo {
+  margin-top: 44rpx;
+  padding-top: 20rpx;
+  border-top: 1rpx dashed var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14rpx;
+}
+.demo__t {
+  font-size: 26rpx;
+  color: var(--ink-4);
+  letter-spacing: 0.08em;
+}
+.demo__v {
+  font-size: 26rpx;
+  color: var(--ink-3);
+}
+
+/* ==================== 页脚：校园线稿 + 刻度尺底座 ==================== */
+.stage {
+  /* 内容不足一屏时把线稿压到底；表单长时跟随内容流走，不遮挡 */
+  margin-top: auto;
+  padding-top: 24rpx;
+}
+/* 紧凑模式：绑定/申诉/调试表单、或出现错误提示时收起线稿，只留刻度尺底座，
+   保证表单能在一屏内放下，不出现半截楼被屏幕切掉 */
+.stage--compact .stage__art {
+  display: none;
+}
+.stage__art {
+  display: block;
+  width: 750rpx;
+  margin: 0 -40rpx;
+}
+
+/* 刻度尺：校园落在这条尺上 */
+.ground {
+  position: relative;
+  height: 18rpx;
+  margin: 0 -40rpx;
+}
+.ground__ln {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1rpx;
+  background: var(--line-2);
+}
+/* 短刻度：20 格 */
+.ground__ticks {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 8rpx;
+  background-image: linear-gradient(to right, rgba(24, 35, 49, 0.20) 1rpx, transparent 1rpx);
+  background-size: calc(100% / 20) 8rpx;
+  background-repeat: repeat-x;
+}
+/* 长刻度：5 等分 */
+.ground__ticks2 {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 16rpx;
+  background-image: linear-gradient(to right, rgba(24, 35, 49, 0.34) 1rpx, transparent 1rpx);
+  background-size: calc(100% / 5) 16rpx;
+  background-repeat: repeat-x;
+}
+
+/* ==================== 接口脚注（联调） ==================== */
+.api {
+  margin-top: 20rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8rpx;
+}
+.api__k,
+.api__v {
+  font-size: 22rpx;
+  letter-spacing: 0.05em;
+  color: var(--ink-4);
 }
