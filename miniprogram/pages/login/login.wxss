@@ -69,7 +69,8 @@
 
 /* 文字链接：疑问用灰、动作用深绿，不用按钮避免抢主操作 */
 .link {
-  margin-top: 36rpx;
+  margin-top: 28rpx;
+  padding: 10rpx 0;
   display: flex;
   align-items: baseline;
   justify-content: center;
@@ -84,7 +85,7 @@
   color: var(--accent-700);
 }
 .link--muted {
-  margin-top: 20rpx;
+  margin-top: 10rpx;
   font-size: 24rpx;
   color: var(--ink-4);
 }
@@ -197,6 +198,31 @@
   background-image: linear-gradient(to right, rgba(24, 35, 49, 0.34) 1rpx, transparent 1rpx);
   background-size: calc(100% / 5) 16rpx;
   background-repeat: repeat-x;
+}
+
+/* ==================== 入场：三段错开上浮 ==================== */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(18rpx);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.brand,
+.form,
+.stage,
+.api {
+  animation: rise 0.42s cubic-bezier(0.22, 0.8, 0.3, 1) both;
+}
+.form {
+  animation-delay: 0.06s;
+}
+.stage,
+.api {
+  animation-delay: 0.12s;
 }
 
 /* ==================== 接口脚注（联调） ==================== */
