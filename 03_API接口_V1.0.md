@@ -206,6 +206,7 @@ Token 有效期：7 天（毕设简化，不做 refresh token）
 | 64 | PUT | /admin/leave-types/{id} | 管理员 | 请假类型改名 |
 | 65 | PUT | /admin/leave-types/{id}/status | 管理员 | 启用 / 停用请假类型 |
 | 66 | DELETE | /admin/leave-types/{id} | 管理员 | 删除未被引用的请假类型 |
+| 67 | DELETE | /student/messages/{id} | 学生 | 删除消息（软删除，V1.5） |
 
 ---
 
@@ -729,14 +730,20 @@ POST /api/v1/student/extensions/{id}/withdraw
 ### 5.12 消息
 
 ```text
-GET  /api/v1/student/messages?isRead=
-GET  /api/v1/student/messages/unread-count
-POST /api/v1/student/messages/{id}/read
-POST /api/v1/student/messages/read-all
+GET    /api/v1/student/messages?isRead=
+GET    /api/v1/student/messages/unread-count
+POST   /api/v1/student/messages/{id}/read
+POST   /api/v1/student/messages/read-all
+DELETE /api/v1/student/messages/{id}
 ```
 
 列表项：id、type、title、content、businessType、businessId、isRead、createdAt。
 未读数响应：`{ "unread": 3 }`。
+
+**删除消息（V1.5，软删除）**：只允许删自己的消息；不存在 / 别人的 / 已删除的一律 `40401`。
+`notification.deleted` 置 1 而非物理删行 —— 逾期 / 开始提醒每次进首页会按 `dedup_key` 重发，
+删行会被重新插入（"删了又回来"）；保留行占住去重键，重发只刷标题内容、不复活。
+列表、未读数、全部已读、单条已读都会过滤 `deleted = 1` 的行。
 
 > **不分页**：`isRead` 传 `false` 表示"只看未读"，不传或传 true 表示全部。消息量在本系统量级（一人几十条）下一次拉完更快，加 `page/size` 反而多一次点击。列表按「未读优先 + 时间倒序 + id 倒序」排序，同秒插入也稳定。
 > 若日后单用户消息过百，再按 §1.5 补 `page/size`，响应改 `PageResult`，属于向后兼容的增量。

@@ -1,16 +1,18 @@
 /**
  * pages/student/messages/messages.js —— 消息中心
  *
- * 两个接口：
- *   GET  /student/messages               列表
- *   GET  /student/messages/unread-count  未读数（tabBar 角标）
- *   POST /student/messages/{id}/read     单条已读
- *   POST /student/messages/read-all      全部已读
+ * 接口：
+ *   GET    /student/messages               列表
+ *   GET    /student/messages/unread-count  未读数（tabBar 角标）
+ *   POST   /student/messages/{id}/read     单条已读
+ *   POST   /student/messages/read-all      全部已读
+ *   DELETE /student/messages/{id}          删除（V1.5 软删除）
  *
  * 交互约定：点一条消息 → 标记已读 → 立即更新本地状态（不整页重刷），
  * 这样列表不会"跳一下"，体验更稳。
+ * 向右拖动一行 → 露出左侧「删除」；同一时刻只允许开一行。
  */
-const { get, post } = require('../../../utils/request')
+const { get, post, request } = require('../../../utils/request')
 const { getToken } = require('../../../utils/auth')
 const F = require('../../../utils/format')
 
@@ -20,8 +22,15 @@ Page({
     list: [],
     unread: 0,
     loading: true,
-    error: ''
+    error: '',
+    /** 正在跟手拖动的行下标（-1 = 没有），用于拖动期间关掉 CSS 过渡 */
+    dragIdx: -1,
+    dragging: false
   },
+  /** 行最多能右移多少 px（= 删除按钮宽度 160rpx，按屏宽换算） */
+  maxOffset: 80,
+  /** 当前展开的行下标（-1 = 没有） */
+  openIdx: -1,
 
   onLoad() {
     if (!getToken()) {
@@ -29,6 +38,8 @@ Page({
       return
     }
     const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync()
+    const w = info.windowWidth || 375
+    this.maxOffset = Math.round((160 / 750) * w)
     this.setData({ statusBarHeight: info.statusBarHeight || 20 })
   },
 
@@ -54,10 +65,13 @@ Page({
         businessId: m.businessId,
         businessType: m.businessType,
         isRead: m.isRead,
-        timeText: this.relativeTime(m.createdAt)
+        timeText: this.relativeTime(m.createdAt),
+        /** 行右移的像素（0 = 收起） */
+        offsetX: 0
       }))
       const unread = messages.filter(m => !m.isRead).length
 
+      this.openIdx = -1
       this.setData({ list: messages, unread, loading: false, error: '' })
       this.syncBadge(unread)
     } catch (err) {
@@ -95,6 +109,15 @@ Page({
    * 必须点第二次才进得去，是明显的体感 bug。
    */
   async onTapMsg(e) {
+    // 刚滑完不算点（部分机型滑动后仍会补发 tap）
+    if (this.justSwiped) return
+
+    // 有行展开时，点一下只负责收起，不触发跳转
+    if (this.openIdx >= 0) {
+      this.closeOpen()
+      return
+    }
+
     const id = e.currentTarget.dataset.id
     const idx = this.data.list.findIndex(m => m.id === id)
     if (idx < 0) return
@@ -121,6 +144,107 @@ Page({
         // 详情页可能因权限/删除打不开，兜底提示而不是白屏
         fail: () => wx.showToast({ title: '该申请已不存在', icon: 'none' })
       })
+    }
+  },
+
+  // ==================== 向右拖动删除 ====================
+
+  /** 设置某一行的右移量（path 写法避免整列表重渲染） */
+  setOffset(idx, px) {
+    if (idx < 0) return
+    this.setData({ ['list[' + idx + '].offsetX']: px })
+  },
+
+  closeOpen() {
+    if (this.openIdx < 0) return
+    const i = this.openIdx
+    this.openIdx = -1
+    this.setOffset(i, 0)
+  },
+
+  onTouchStart(e) {
+    const idx = e.currentTarget.dataset.idx
+    const t = e.touches && e.touches[0]
+    if (t == null || idx == null) return
+    // 摸别的行时先把已展开的那行收起来
+    if (this.openIdx >= 0 && this.openIdx !== idx) this.closeOpen()
+    this.touch = {
+      idx,
+      startX: t.clientX,
+      startY: t.clientY,
+      startOffset: this.data.list[idx].offsetX || 0,
+      dir: '',
+      moved: false
+    }
+  },
+
+  onTouchMove(e) {
+    const tc = this.touch
+    if (!tc) return
+    const t = e.touches && e.touches[0]
+    if (t == null) return
+    const dx = t.clientX - tc.startX
+    const dy = t.clientY - tc.startY
+
+    // 先定方向：横向才接管，纵向留给页面滚动
+    if (!tc.dir) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return
+      tc.dir = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
+      if (tc.dir === 'x') {
+        this.openIdx = -1
+        this.setData({ dragging: true, dragIdx: tc.idx })
+      }
+    }
+    if (tc.dir !== 'x') return
+
+    tc.moved = true
+    let off = tc.startOffset + dx
+    if (off < 0) off = 0
+    if (off > this.maxOffset) off = this.maxOffset
+    this.setOffset(tc.idx, off)
+  },
+
+  onTouchEnd() {
+    const tc = this.touch
+    if (!tc) return
+    this.touch = null
+
+    if (tc.dir === 'x') {
+      const off = this.data.list[tc.idx].offsetX || 0
+      const open = off > this.maxOffset * 0.4
+      this.openIdx = open ? tc.idx : -1
+      this.setOffset(tc.idx, open ? this.maxOffset : 0)
+    }
+    this.setData({ dragging: false, dragIdx: -1 })
+
+    // 滑动后 300ms 内的 tap 一律忽略
+    if (tc.moved) {
+      this.justSwiped = true
+      setTimeout(() => { this.justSwiped = false }, 300)
+    }
+  },
+
+  /** 删除一条消息：先删服务端，成功再从本地列表移除并同步角标 */
+  async onDelete(e) {
+    const id = e.currentTarget.dataset.id
+    const idx = this.data.list.findIndex(m => m.id === id)
+    if (idx < 0) return
+
+    const msg = this.data.list[idx]
+    try {
+      await request('/student/messages/' + id, 'DELETE')
+      const list = this.data.list.filter(m => m.id !== id)
+      const unread = msg.isRead ? this.data.unread : Math.max(0, this.data.unread - 1)
+      this.openIdx = -1
+      this.touch = null
+      this.setData({ list, unread })
+      this.syncBadge(unread)
+      wx.showToast({ title: '已删除', icon: 'none' })
+    } catch (err) {
+      // 删除失败：把行收回去，避免"按钮还开着但消息还在"
+      this.openIdx = -1
+      this.setOffset(idx, 0)
+      wx.showToast({ title: (err && err.message) || '删除失败', icon: 'none' })
     }
   },
 

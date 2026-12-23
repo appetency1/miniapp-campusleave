@@ -84,4 +84,12 @@ public class StudentController {
         queryService.markAllRead();
         return Result.ok();
     }
+
+    /** 删除单条消息（V1.5 软删除，只能删自己的） */
+    @DeleteMapping("/messages/{id}")
+    public Result<Void> deleteMessage(@PathVariable Long id) {
+        CurrentUser.requireRole("STUDENT");
+        queryService.deleteMessage(id);
+        return Result.ok();
+    }
 }

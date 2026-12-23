@@ -661,6 +661,7 @@ public class StudentQueryService {
         List<Notification> list = notificationMapper.selectList(
                 Wrappers.<Notification>lambdaQuery()
                         .eq(Notification::getReceiverId, userId)
+                        .eq(Notification::getDeleted, 0)          // V1.5：学生删掉的不再出现
                         .eq(onlyUnread != null && onlyUnread, Notification::getIsRead, 0)
                         .orderByAsc(Notification::getIsRead)      // 未读在前
                         .orderByDesc(Notification::getCreatedAt)
@@ -686,6 +687,7 @@ public class StudentQueryService {
         Long c = notificationMapper.selectCount(
                 Wrappers.<Notification>lambdaQuery()
                         .eq(Notification::getReceiverId, userId)
+                        .eq(Notification::getDeleted, 0)
                         .eq(Notification::getIsRead, 0));
         return c == null ? 0 : c;
     }
@@ -694,7 +696,8 @@ public class StudentQueryService {
     public void markRead(Long id) {
         Long userId = CurrentUser.requireUserId();
         Notification n = notificationMapper.selectById(id);
-        if (n == null || !Objects.equals(n.getReceiverId(), userId)) {
+        if (n == null || !Objects.equals(n.getReceiverId(), userId)
+                || Integer.valueOf(1).equals(n.getDeleted())) {
             throw new BizException(ErrorCode.NOT_FOUND);
         }
         n.setIsRead(1);
@@ -709,6 +712,30 @@ public class StudentQueryService {
         notificationMapper.update(update,
                 Wrappers.<Notification>lambdaUpdate()
                         .eq(Notification::getReceiverId, userId)
+                        .eq(Notification::getDeleted, 0)
                         .eq(Notification::getIsRead, 0));
+    }
+
+    /**
+     * 删除单条消息（V1.5，03 §5.12）。
+     *
+     * <p><b>为什么软删除</b>：逾期 / 开始提醒每次打开首页都会按 dedup_key 重发
+     * （见 {@code StudentReminderService}），物理删行后下次进首页又会被重新插入，
+     * 学生看到"删了又回来"。所以只把 deleted 置 1：列表 / 未读数 / 全部已读都过滤掉它，
+     * 去重键仍占位，重发时走 ON DUPLICATE KEY 只刷文案、不复活。
+     *
+     * <p>校验归属：只能删自己的消息，别人的一律 404（不暴露存在性）。
+     */
+    public void deleteMessage(Long id) {
+        Long userId = CurrentUser.requireUserId();
+        Notification n = notificationMapper.selectById(id);
+        if (n == null || !Objects.equals(n.getReceiverId(), userId)
+                || Integer.valueOf(1).equals(n.getDeleted())) {
+            throw new BizException(ErrorCode.NOT_FOUND);
+        }
+        Notification upd = new Notification();
+        upd.setId(id);
+        upd.setDeleted(1);
+        notificationMapper.updateById(upd);
     }
 }

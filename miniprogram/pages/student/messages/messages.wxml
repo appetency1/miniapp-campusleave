@@ -1,14 +1,17 @@
 <!--
   pages/student/messages/messages.wxml —— 消息中心
 
-  设计：不分组、不用头像、不用卡片。
-  每行 = 左边一条竖线（未读蓝 / 已读透明）+ 标题 + 时间 + 正文。
-  未读用左侧竖线而不是小红点，和纸感体系更搭。
+  版式对齐「我的」：页头（标题 + 条数/提示 + 全部已读）→ 白面卡内的消息行。
+  每行 = 左边竖线（未读橄榄绿 / 已读透明）+ 标题 + 时间 + 正文。
+  交互：点一条 = 标记已读 + 跳详情；向右拖动 = 露出左侧「删除」。
 -->
 <view class="page" style="padding-top: {{statusBarHeight}}px;">
 
   <view class="head">
-    <view class="head__t">消息</view>
+    <view class="head__l">
+      <view class="head__t">消息</view>
+      <view wx:if="{{list.length}}" class="head__s">共 {{list.length}} 条 · 向右滑动可删除</view>
+    </view>
     <view
       wx:if="{{unread > 0}}"
       class="head__a"
@@ -24,26 +27,41 @@
   </view>
   <view wx:elif="{{!list.length}}" class="empty">暂时没有消息</view>
 
-  <view wx:else class="msgs">
-    <view
-      wx:for="{{list}}"
-      wx:key="id"
-      class="msg {{item.isRead ? '' : 'msg--unread'}}"
-      data-id="{{item.id}}"
-      bindtap="onTapMsg"
-    >
-      <!-- 未读竖线 -->
-      <view class="msg__bar"></view>
+  <view wx:else class="msgs panel">
+    <view wx:for="{{list}}" wx:key="id" class="swipe">
+      <!-- 删除按钮：压在行下面，行右移后露出 -->
+      <view
+        class="swipe__del"
+        data-id="{{item.id}}"
+        catchtap="onDelete"
+      >删除</view>
 
-      <view class="msg__body">
-        <view class="msg__top">
-          <text class="msg__t">{{item.title}}</text>
-          <text class="msg__time num">{{item.timeText}}</text>
+      <view
+        class="msg {{item.isRead ? '' : 'msg--unread'}} {{dragging && dragIdx === index ? 'msg--drag' : ''}}"
+        style="transform: translateX({{item.offsetX}}px);"
+        data-id="{{item.id}}"
+        data-idx="{{index}}"
+        bindtap="onTapMsg"
+        bindtouchstart="onTouchStart"
+        bindtouchmove="onTouchMove"
+        bindtouchend="onTouchEnd"
+        bindtouchcancel="onTouchEnd"
+      >
+        <!-- 未读竖线 -->
+        <view class="msg__bar"></view>
+
+        <view class="msg__body">
+          <view class="msg__top">
+            <text class="msg__t">{{item.title}}</text>
+            <text class="msg__time num">{{item.timeText}}</text>
+          </view>
+          <view class="msg__c">{{item.content}}</view>
         </view>
-        <view class="msg__c">{{item.content}}</view>
       </view>
     </view>
   </view>
+
+  <view wx:if="{{!loading && !error && list.length}}" class="list-end">没有更多消息了</view>
 
   <view class="tabbar-hold"></view>
 </view>

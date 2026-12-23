@@ -28,5 +28,7 @@ public class Notification {
     private String businessType; // APPLICATION / EXTENSION
     private String dedupKey;     // 去重键
     private Integer isRead;      // 0 未读 / 1 已读
+    /** 学生侧软删除：0 正常 / 1 已删（V1.5）。提醒类消息按 dedup_key 重发，物理删除会"删了又回来"，所以只隐藏不删行 */
+    private Integer deleted;
     private LocalDateTime createdAt;
 }
