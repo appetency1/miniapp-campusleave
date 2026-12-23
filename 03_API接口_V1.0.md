@@ -129,6 +129,7 @@ Token 有效期：7 天（毕设简化，不做 refresh token）
 | 销假 / 核验 | 发起（自己的） | 处理核验（负责班级） | — |
 | 消息 | 自己的 | 自己的 | 自己的 |
 | 账号 / 班级 / 辅导员关系 / 配置 | — | — | 管理 |
+| 请假类型（V1.4） | — | — | 管理（新增 / 改名 / 启停 / 删除未使用） |
 | 统计 | 个人 4 指标 | 负责班级 4 指标 | 全校 4 指标 |
 
 > 所有接口在后端二次校验角色、数据范围与当前状态；前端隐藏按钮不构成权限控制。
@@ -200,6 +201,11 @@ Token 有效期：7 天（毕设简化，不做 refresh token）
 | 59 | POST | /admin/wx-appeals/{id}/approve | 管理员 | 通过并改绑 |
 | 60 | POST | /admin/wx-appeals/{id}/reject | 管理员 | 驳回申诉 |
 | 61 | DELETE | /admin/users/{id}/wx-binding | 管理员 | 强制解绑某账号微信 |
+| 62 | GET | /admin/leave-types | 管理员 | 请假类型列表（含使用次数） |
+| 63 | POST | /admin/leave-types | 管理员 | 新增请假类型 |
+| 64 | PUT | /admin/leave-types/{id} | 管理员 | 请假类型改名 |
+| 65 | PUT | /admin/leave-types/{id}/status | 管理员 | 启用 / 停用请假类型 |
+| 66 | DELETE | /admin/leave-types/{id} | 管理员 | 删除未被引用的请假类型 |
 
 ---
 
@@ -323,6 +329,7 @@ GET /api/v1/common/dictionaries
 }
 ```
 
+> `leaveTypes` 自 V1.4 起**读 `leave_type` 表**（只返回 ACTIVE，按 sort_no 排序；管理员在「请假类型」页改完后立即生效，无需重启）；内置三条的值与旧契约一致，客户端兼容。字典接口不返回已停用的类型。
 > `mockLocation` / `campusCenter` 仅用于演示模拟定位（见《开发方案 V1.0》D-07）；`mockLocation=false` 时前端不显示「模拟位置」下拉。
 > 详情接口的 `actions` 枚举：`CHECKIN`（销假）/ `EXTENSION`（续假）/ `WITHDRAW`（撤回）/ `CANCEL`（取消）/ `MANUAL_REVIEW`（申请人工核验）。
 
@@ -1109,6 +1116,31 @@ DELETE /api/v1/admin/users/{id}/wx-binding                      权限：管理�
 - **reject**：只改状态，绑定不动。已处理的申诉再次审核 → 40901。
 - **DELETE /admin/users/{id}/wx-binding**：学生线下找来的运维入口，语义与申诉通过相同（只解绑，不代绑）。
 - 账号列表（7.1）每行新增 `wxBound` 字段（教师/管理员恒为 false）。
+
+### 7.8 请假类型管理（V1.4）
+
+```text
+GET    /api/v1/admin/leave-types              权限：管理员   类型列表（含使用次数）
+POST   /api/v1/admin/leave-types              { "name": "丧假" }   权限：管理员
+PUT    /api/v1/admin/leave-types/{id}         { "name": "病假X" }  权限：管理员   改名
+PUT    /api/v1/admin/leave-types/{id}/status  { "status": "DISABLED" } 权限：管理员   启停
+DELETE /api/v1/admin/leave-types/{id}         权限：管理员   删除（仅未被引用的）
+```
+
+`GET /admin/leave-types` 列表项：
+
+```json
+{
+  "id": 1, "code": "SICK", "name": "病假", "sortNo": 10,
+  "status": "ACTIVE", "usageCount": 48
+}
+```
+
+- 新建只填 `name`（必填、≤20 字、全表唯一），`code` 由服务端生成（`LT01`、`LT02`…）。
+- 规则：**被任何申请引用过的类型不能删** → `40901`（提示改用停用）；停用 / 删除最后一个 ACTIVE 类型 → `40901`；重名 → `40904`；名称空 / 超长 → `40001`；不存在 → `40401`。
+- 停用后：字典接口不再返回该类型（学生端不可选），提交该类型 → `40001 请假类型不存在或已停用`；历史申请照常显示名称。
+- 三端展示随之变化：教师端 / 管理端列表的 `type`、`summary` 中文名，学生端首页 `leaveTypeLabel` 与详情 `leaveTypeLabel`，管理概览「请假类型分布」图例，全部走 `LeaveTypeService.label(code)`（缓存），改名后立即生效。
+- 权限：仅 ADMIN（未登录 401，学生 / 教师 403 `40301`）。
 
 ## 8. 状态守卫与业务规则映射
 

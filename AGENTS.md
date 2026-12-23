@@ -47,7 +47,7 @@ backend/src/main/java/com/campusleave/
              auth/ 额外有 WeChatClient（code2Session）/ BindTicketStore（5 分钟一次性票据）
   domain/    entity(12) / enums(UserRole) / mapper(12)
              业务状态用 String 常量（无 Status 枚举类）
-  service/   CommonController（字典接口）· DictService
+  service/   CommonController（字典接口）· DictService · LeaveTypeService（请假类型字典，V1.4）
   storage/   FileController · FileStorageService · FileUrlSigner · FileAccessFilter
              （本地 uploads/，路径 /yyyy/MM/uuid.ext；读取时签名 URL）
 backend/web/        教师 + 管理端静态资源（css/js/pages），构建时复制到 static/admin/
@@ -65,7 +65,7 @@ design/ docs/ outputs/ reviews/ archive/
 - **后端**：双击 `start-backend.cmd`（或 `cd backend && mvn -o spring-boot:run`）。控制台出现 `Started CampusLeaveApplication` 即成功。**8080 同时只能一个进程**，报端口占用先关旧窗口，别开第二个。
 - **Web 后台**：<http://localhost:8080/admin/>（与 API 同域，免 CORS）。演示账号：教师 `T2023001/123456`、管理员 `admin/123456`（账号以 `V1.1__seed_demo.sql` 为准）。
 - **改 `backend/web/` 后必须重建**：`mvn compile`（或 `cp -r backend/web backend/target/classes/static/admin`），否则浏览器拿旧副本。
-- **数据库**：按序执行 `sql/V1.0__schema.sql` → `V1.0__seed.sql` → `V1.1__seed_demo.sql`；`application-dev.yml` 连接信息改本机（该文件被 `.gitignore` 排除，**绝不入库**）。
+- **数据库**：按序执行 `sql/V1.0__schema.sql` → `V1.0__seed.sql` → `V1.1__seed_demo.sql` → `V1.2__reseed_demo.sql` → `V1.3__wx_binding.sql` → `V1.4__leave_type.sql`；`application-dev.yml` 连接信息改本机（该文件被 `.gitignore` 排除，**绝不入库**）。
 - **小程序**：微信开发者工具打开项目根目录；`miniprogram/utils/config.js` 的 IP 改局域网地址，真机调试；不勾「不校验合法域名」就连不上本地后端。
 - **API 探测必须带 `--noproxy '*'`**（本机代理会 502）。
 - **微信登录（M6）**：真实环境需环境变量 `WECHAT_APPID` / `WECHAT_SECRET`（**绝不入库**，仓库公开）。
@@ -124,7 +124,7 @@ design/ docs/ outputs/ reviews/ archive/
 
 ## 10. 测试与回归
 
-- 改后端接口 / 字段后必跑：`scripts/e2e_probe.py`（主链路 20 项）、`scripts/e2e_deep.py`（销假/核验/续假 28 项）、`scripts/web_probe.py`（后台 18 项）、`scripts/wx_probe.py`（微信登录 27 项）；全绿后再跑 `scripts/reseed_demo.py` 恢复演示数据。
+- 改后端接口 / 字段后必跑：`scripts/e2e_probe.py`（主链路 20 项）、`scripts/e2e_deep.py`（销假/核验/续假 28 项）、`scripts/web_probe.py`（后台 18 项）、`scripts/wx_probe.py`（微信登录 27 项）、`scripts/leave_type_probe.py`（请假类型 31 项，结尾自带 reseed）；全绿后再跑 `scripts/reseed_demo.py` 恢复演示数据。
 - `wx_probe.py` 依赖后端 dev mock；它自己会清理 `mock_local:probe*` 的绑定与申诉，跑完不需要额外重置。
 - 探针 FAIL 先确认断言（字段名/路径）是否过时，再判代码。已知断言坑：教师详情用 `id`/`effective`，逾期接口 `/teacher/applications/overdue`。
 - 交付前自查：`mvn -q -DskipTests package` 通过 + 探针全绿 + 后端日志无异常堆栈。
