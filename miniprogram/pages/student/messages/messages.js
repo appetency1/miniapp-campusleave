@@ -186,13 +186,20 @@ Page({
     const dx = t.clientX - tc.startX
     const dy = t.clientY - tc.startY
 
-    // 先定方向：横向才接管，纵向留给页面滚动
+    // 先定方向：横向才接管，纵向留给页面滚动。
+    // 阈值别太小（原来 6px）：手指点按时轻微抖动就会被判成横向拖动，
+    // 松手后 300ms 吞掉 tap，用户体感就是"点消息没反应、进不去详情"。
     if (!tc.dir) {
-      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return
-      tc.dir = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
-      if (tc.dir === 'x') {
+      const adx = Math.abs(dx)
+      const ady = Math.abs(dy)
+      if (adx < 12 && ady < 12) return
+      if (adx > ady * 1.2) {
+        tc.dir = 'x'
         this.openIdx = -1
         this.setData({ dragging: true, dragIdx: tc.idx })
+      } else {
+        tc.dir = 'y'
+        return
       }
     }
     if (tc.dir !== 'x') return
@@ -209,6 +216,9 @@ Page({
     if (!tc) return
     this.touch = null
 
+    // 松手先记下"实际被拖了多远"（要在回弹重置 offset 之前取）
+    const draggedPx = Math.abs((this.data.list[tc.idx].offsetX || 0) - tc.startOffset)
+
     if (tc.dir === 'x') {
       const off = this.data.list[tc.idx].offsetX || 0
       const open = off < this.maxOffset * 0.4
@@ -217,10 +227,11 @@ Page({
     }
     this.setData({ dragging: false, dragIdx: -1 })
 
-    // 滑动后 300ms 内的 tap 一律忽略
-    if (tc.moved) {
+    // 只有真的把行拖动了（位移 > 8px）才吞掉随后的 tap；
+    // 没拖动过的点击（哪怕是轻微抖动）必须原样放行去进详情。
+    if (draggedPx > 8) {
       this.justSwiped = true
-      setTimeout(() => { this.justSwiped = false }, 300)
+      setTimeout(() => { this.justSwiped = false }, 260)
     }
   },
 
