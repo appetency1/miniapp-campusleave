@@ -225,7 +225,7 @@
 
   <!-- 校园线稿：页脚插画，压住页面下半的空 -->
   <view class="stage {{phase !== 'wx' || error ? 'stage--compact' : ''}}">
-    <image class="stage__art" src="/assets/campus-ink.png" mode="widthFix" />
+    <image class="stage__art" src="/assets/campus-ink.png" mode="aspectFit" />
     <!-- 刻度尺：校园落在这条尺上 -->
     <view class="ground">
       <view class="ground__ticks"></view>

@@ -160,6 +160,8 @@
 .stage__art {
   display: block;
   width: 750rpx;
+  /* 高度跟视口走 + aspectFit：大屏占满宽度，小屏（SE 667pt）自动缩到一屏内，不会切楼 */
+  height: 36vh;
   margin: 0 -40rpx;
 }
 
