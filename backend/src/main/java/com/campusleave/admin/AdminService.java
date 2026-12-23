@@ -678,28 +678,64 @@ public class AdminService {
      */
     public PageResult<Map<String, Object>> applications(String scope, String review,
                                                         String keyword, int page, int size) {
-        LocalDateTime now = LocalDateTime.now();
-        List<LeaveApplication> all = applicationMapper.selectList(null);
-        List<Map<String, Object>> rows = enrichFull(all, now);
+        var q = Wrappers.<LeaveApplication>lambdaQuery();
 
+        if ("pending".equalsIgnoreCase(scope)) {
+            q.eq(LeaveApplication::getStatus, "PENDING");
+        } else if ("done".equalsIgnoreCase(scope)) {
+            q.ne(LeaveApplication::getStatus, "PENDING");
+        }
+        if ("PENDING_REVIEW".equalsIgnoreCase(review)) {
+            // 有人工核验待处理的申请：子查询比把全部核验记录拉进内存再过滤更直接
+            q.inSql(LeaveApplication::getId,
+                    "SELECT application_id FROM leave_checkin_log WHERE review_status = 'PENDING_REVIEW'");
+        }
         String kw = keyword == null ? "" : keyword.trim();
-        List<Map<String, Object>> filtered = rows.stream()
-                .filter(r -> {
-                    if ("pending".equalsIgnoreCase(scope) && !"PENDING".equals(r.get("status"))) return false;
-                    if ("done".equalsIgnoreCase(scope) && "PENDING".equals(r.get("status"))) return false;
-                    if ("PENDING_REVIEW".equalsIgnoreCase(review) && !Boolean.TRUE.equals(r.get("needReview"))) return false;
-                    if (kw.isEmpty()) return true;
-                    return String.valueOf(r.get("studentName")).contains(kw)
-                            || String.valueOf(r.get("studentNo")).contains(kw)
-                            || String.valueOf(r.get("className")).contains(kw);
-                })
-                .sorted((a, b) -> String.valueOf(b.get("submittedAt")).compareTo(String.valueOf(a.get("submittedAt"))))
-                .collect(Collectors.toList());
+        if (!kw.isEmpty()) {
+            // 关键词匹配的是学生姓名 / 学号 / 班级名 —— 先解析出学生 id，再作为申请过滤条件
+            List<Long> sidList = studentIdsByKeyword(kw);
+            if (sidList.isEmpty()) {
+                return new PageResult<>(List.of(), 0, page, size);
+            }
+            q.in(LeaveApplication::getStudentId, sidList);
+        }
+        // 先按提交时间倒序；同一秒内用 id 倒序保证翻页稳定（不再像内存排序那样依赖数据库返回顺序）
+        q.orderByDesc(LeaveApplication::getCreatedAt).orderByDesc(LeaveApplication::getId);
 
-        int total = filtered.size();
-        int from = Math.min((page - 1) * size, total);
-        int to = Math.min(from + size, total);
-        return new PageResult<>(filtered.subList(from, to), total, page, size);
+        Page<LeaveApplication> p = applicationMapper.selectPage(new Page<>(page, size), q);
+        List<Map<String, Object>> rows = enrichFull(p.getRecords(), LocalDateTime.now());
+        return new PageResult<>(rows, p.getTotal(), page, size);
+    }
+
+    /**
+     * 把「学生姓名 / 学号 / 班级名」关键词解析成学生 id 集合。
+     * 子查询在数据库完成，不把整张学生表拉进内存。
+     */
+    private List<Long> studentIdsByKeyword(String kw) {
+        Set<Long> ids = new HashSet<>();
+
+        List<Long> hitUserIds = userMapper.selectList(Wrappers.<User>lambdaQuery()
+                        .select(User::getId).like(User::getRealName, kw))
+                .stream().map(User::getId).collect(Collectors.toList());
+        if (!hitUserIds.isEmpty()) {
+            studentMapper.selectList(Wrappers.<StudentProfile>lambdaQuery()
+                            .select(StudentProfile::getId).in(StudentProfile::getUserId, hitUserIds))
+                    .forEach(sp -> ids.add(sp.getId()));
+        }
+
+        studentMapper.selectList(Wrappers.<StudentProfile>lambdaQuery()
+                        .select(StudentProfile::getId).like(StudentProfile::getStudentNo, kw))
+                .forEach(sp -> ids.add(sp.getId()));
+
+        List<Long> hitClassIds = classMapper.selectList(Wrappers.<ClassInfo>lambdaQuery()
+                        .select(ClassInfo::getId).like(ClassInfo::getClassName, kw))
+                .stream().map(ClassInfo::getId).collect(Collectors.toList());
+        if (!hitClassIds.isEmpty()) {
+            studentMapper.selectList(Wrappers.<StudentProfile>lambdaQuery()
+                            .select(StudentProfile::getId).in(StudentProfile::getClassId, hitClassIds))
+                    .forEach(sp -> ids.add(sp.getId()));
+        }
+        return new ArrayList<>(ids);
     }
 
     /** 列表用的完整行：比 enrichRecent 多带原因、审批人、是否需要核验 */
@@ -712,13 +748,22 @@ public class AdminService {
         List<Long> uids = spMap.values().stream().map(StudentProfile::getUserId).collect(Collectors.toList());
         Map<Long, User> uMap = uids.isEmpty() ? Map.of()
                 : userMapper.selectBatchIds(uids).stream().collect(Collectors.toMap(User::getId, x -> x, (a, b) -> a));
-        Map<Long, String> clsMap = classMapper.selectList(null).stream()
-                .collect(Collectors.toMap(ClassInfo::getId, ClassInfo::getClassName, (a, b) -> a));
-        Map<Long, User> approverMap = userMapper.selectList(null).stream()
-                .collect(Collectors.toMap(User::getId, x -> x, (a, b) -> a));
+        // 以下都只查本页申请涉及的数据，不再全表 selectList（真分页后每页最多几十行）
+        List<Long> clsIds = spMap.values().stream().map(StudentProfile::getClassId)
+                .filter(Objects::nonNull).distinct().collect(Collectors.toList());
+        Map<Long, String> clsMap = clsIds.isEmpty() ? Map.of()
+                : classMapper.selectBatchIds(clsIds).stream()
+                        .collect(Collectors.toMap(ClassInfo::getId, ClassInfo::getClassName, (a, b) -> a));
+        List<Long> approverIds = apps.stream().map(LeaveApplication::getApprovedByUserId)
+                .filter(Objects::nonNull).distinct().collect(Collectors.toList());
+        Map<Long, User> approverMap = approverIds.isEmpty() ? Map.of()
+                : userMapper.selectBatchIds(approverIds).stream()
+                        .collect(Collectors.toMap(User::getId, x -> x, (a, b) -> a));
 
-        // 需要人工核验的申请 id
+        // 需要人工核验的申请 id（只查本页的）
+        List<Long> pageAppIds = apps.stream().map(LeaveApplication::getId).collect(Collectors.toList());
         Set<Long> needReviewIds = checkinLogMapper.selectList(Wrappers.<LeaveCheckinLog>lambdaQuery()
+                        .in(LeaveCheckinLog::getApplicationId, pageAppIds)
                         .eq(LeaveCheckinLog::getReviewStatus, "PENDING_REVIEW"))
                 .stream().map(LeaveCheckinLog::getApplicationId).collect(Collectors.toSet());
 
