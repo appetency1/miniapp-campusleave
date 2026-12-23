@@ -235,6 +235,7 @@
         // 账号管理原来只藏在顶栏头像下拉里，左侧没有入口；而 activeKey 又把
         // /admin/users 映射到 admin-students，点完之后左侧高亮不动 —— 看起来就像"点了没反应"。
         { key: 'admin-users', label: '账号管理', icon: 'nav-person', href: '#/admin/users' },
+        { key: 'admin-leave-types', label: '请假类型', icon: 'nav-checklist', href: '#/admin/leave-types' },
         { key: 'admin-rules', label: '请假规则', icon: 'nav-shield-alert', href: '#/admin/rules' },
         { key: 'admin-configs', label: '系统设置', icon: 'nav-gear', href: '#/admin/configs' }
       ]
@@ -271,6 +272,7 @@
     if (p.indexOf('/admin/bindings') === 0) return 'admin-classes';
     if (p.indexOf('/admin/rules') === 0) return 'admin-rules';
     if (p.indexOf('/admin/configs') === 0) return 'admin-configs';
+    if (p.indexOf('/admin/leave-types') === 0) return 'admin-leave-types';
     if (p.indexOf('/pending') === 0) return 'pending';
     if (p.indexOf('/review') === 0) return 'review';
     if (p.indexOf('/records') === 0) return 'records';
@@ -779,6 +781,7 @@
     router.on('/admin/wx-appeals', ADMIN.pages.adminWxAppeals);
     router.on('/admin/bindings', ADMIN.pages.adminBindings);
     router.on('/admin/configs', ADMIN.pages.adminConfigs);
+    router.on('/admin/leave-types', ADMIN.pages.adminLeaveTypes);
     /* 三个菜单共用一套列表组件，靠 URL 区分取哪份数据 */
     router.on('/admin/apps', ADMIN.pages.adminApps);
     router.on('/admin/records', ADMIN.pages.adminApps);

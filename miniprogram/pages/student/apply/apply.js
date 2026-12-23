@@ -10,7 +10,7 @@
  *   4. 联系电话**只收数字**且必须 11 位（前后端都校验）。
  *   5. 所有可点元素都有按压/过渡反馈，错误提示淡入。
  */
-const { post, upload } = require('../../../utils/request')
+const { get, post, upload } = require('../../../utils/request')
 const { getToken } = require('../../../utils/auth')
 const F = require('../../../utils/format')
 
@@ -97,6 +97,24 @@ Page({
 
     this.buildTimeColumns()
     this.initDefaultTime()
+    this.loadLeaveTypes()
+  },
+
+  /**
+   * 请假类型以字典为准（管理端可增删改，V1.4）。
+   * 拿不到字典（断网等）时保留内置三项兜底；提交时后端仍会校验类型是否可用。
+   */
+  loadLeaveTypes() {
+    get('/common/dictionaries').then((d) => {
+      const types = (d && d.leaveTypes) || []
+      if (!types.length) return
+      const cur = this.data.form.leaveType
+      const still = types.some((t) => t.value === cur)
+      this.setData({
+        types,
+        'form.leaveType': still ? cur : types[0].value
+      })
+    }).catch(() => {})
   },
 
   /** 生成未来 30 天 + 24 小时 + 60 分钟（三列滚轮，精确到分钟） */

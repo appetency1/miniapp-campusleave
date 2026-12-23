@@ -7,6 +7,7 @@ import com.campusleave.common.NotificationService;
 import com.campusleave.domain.entity.*;
 import com.campusleave.domain.mapper.*;
 import com.campusleave.security.CurrentUser;
+import com.campusleave.service.LeaveTypeService;
 import com.campusleave.student.EffectiveStatus;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -43,6 +44,8 @@ public class TeacherCommandService {
     private final LeaveCheckinLogMapper checkinLogMapper;
     private final LeaveApprovalLogMapper approvalLogMapper;
     private final NotificationService notificationService;
+    /** 请假类型字典（V1.4：通知文案里的类型名走 leave_type 表） */
+    private final LeaveTypeService leaveTypeService;
     private final UserMapper userMapper;
 
     // ==================== 6.4 批准 ====================
@@ -67,7 +70,7 @@ public class TeacherCommandService {
         log(applicationId, null, "APPROVE", "PENDING", "APPROVED", blankTo(comment, "同意"));
         notificationService.notifyStudent(app.getStudentId(), "LEAVE_APPROVED", "请假已通过",
                 TeacherQueryService.sceneLabel(app.getLeaveScene()) + " · "
-                        + TeacherQueryService.typeLabel(app.getLeaveType())
+                        + leaveTypeService.label(app.getLeaveType())
                         + " 的请假申请已通过审批", applicationId);
     }
 

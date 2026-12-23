@@ -155,7 +155,9 @@
       // 也应该能进到其他页面，只是概览页显示空数据
       get('/admin/overview').catch(function () { return null; }),
       // 微信解绑申诉：后端未升级时（老版本没有这个端点）不应拖垮整个后台
-      get('/admin/wx-appeals?page=1&size=100').catch(function () { return null; })
+      get('/admin/wx-appeals?page=1&size=100').catch(function () { return null; }),
+      // 请假类型字典（V1.4）：同样容错兜底
+      get('/admin/leave-types').catch(function () { return null; })
     ]).then(function (r) {
       var me = r[0] || {};
       setStore({
@@ -182,7 +184,8 @@
           configs: r[4] || [],
           stats: r[5] || {},
           overview: r[6] || {},
-          wxAppeals: (r[7] && r[7].list) || []
+          wxAppeals: (r[7] && r[7].list) || [],
+          leaveTypes: r[8] || []
         }
       });
       return window.STORE;

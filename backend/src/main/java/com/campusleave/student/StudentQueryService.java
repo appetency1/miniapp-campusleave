@@ -6,6 +6,7 @@ import com.campusleave.common.ErrorCode;
 import com.campusleave.domain.entity.*;
 import com.campusleave.domain.mapper.*;
 import com.campusleave.security.CurrentUser;
+import com.campusleave.service.LeaveTypeService;
 import com.campusleave.storage.FileUrlSigner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -50,6 +51,8 @@ public class StudentQueryService {
     private final FileUrlSigner fileUrlSigner;
     /** 首页打开时顺带生成逾期/开始提醒（01 §36），失败不影响首页渲染 */
     private final StudentReminderService reminderService;
+    /** 请假类型字典（V1.4：中文名来自 leave_type 表，管理员改名后立即生效） */
+    private final LeaveTypeService leaveTypeService;
 
     // ==================== 基础：当前学生 ====================
 
@@ -231,6 +234,7 @@ public class StudentQueryService {
         m.put("applicationNo", a.getApplicationNo());
         m.put("leaveScene", a.getLeaveScene());
         m.put("leaveType", a.getLeaveType());
+        m.put("leaveTypeLabel", typeLabel(a.getLeaveType()));
         m.put("startTime", a.getStartTime().format(DT));
         m.put("endTime", a.getEndTime().format(DT));
         m.put("status", a.getStatus());
@@ -318,10 +322,8 @@ public class StudentQueryService {
         return "OFF_CAMPUS".equals(scene) ? "离校" : "校内";
     }
 
-    public static String typeLabel(String type) {
-        if ("SICK".equals(type)) return "病假";
-        if ("PERSONAL".equals(type)) return "事假";
-        return "其他";
+    public String typeLabel(String type) {
+        return leaveTypeService.label(type);
     }
 
     // ==================== 5.13 个人统计 ====================
@@ -421,6 +423,7 @@ public class StudentQueryService {
                     m.put("applicationNo", a.getApplicationNo());
                     m.put("leaveScene", a.getLeaveScene());
                     m.put("leaveType", a.getLeaveType());
+                    m.put("leaveTypeLabel", typeLabel(a.getLeaveType()));
                     m.put("summary", summary(a));
                     m.put("startTime", a.getStartTime().format(DT));
                     m.put("endTime", a.getEndTime().format(DT));

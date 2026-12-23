@@ -1644,4 +1644,95 @@
 
     paint();
   };
+
+  /* ================= 4. 请假类型管理（V1.4） ================= */
+
+  /** 管理员统一维护请假类型：新增 / 改名 / 启停 / 删除（被申请引用过的不能删）。 */
+  ADMIN.pages.adminLeaveTypes = function (page) {
+    page.className = 'page page--scroll';
+    var all = (window.STORE.admin && window.STORE.admin.leaveTypes) || [];
+    var activeCount = all.filter(function (t) { return t.status === 'ACTIVE'; }).length;
+
+    page.appendChild(ui.pageHead({
+      title: '请假类型',
+      right: [
+        el('div', { class: 'page-meta', text: '共 ' + all.length + ' 个 · 可用 ' + activeCount + ' 个' }),
+        headBtn('新增类型', function () {
+          openForm('新增请假类型', [
+            { key: 'name', label: '类型名称', placeholder: '如 病假 / 丧假，最多 20 字' }
+          ], '创建', function (v) {
+            if (!v.name || !v.name.trim()) throw new Error('请填写类型名称');
+            return act(api.post('/admin/leave-types', { name: v.name.trim() }), '类型已创建');
+          });
+        })
+      ]
+    }));
+
+    var box = el('div', { class: 'tbl-wrap' });
+    page.appendChild(box);
+
+    if (!all.length) {
+      box.appendChild(ui.empty({ title: '还没有请假类型。', note: '至少需要一个可用的请假类型，学生才能提交申请。' }));
+      return;
+    }
+
+    box.appendChild(ui.table({
+      rowKey: 'id',
+      cols: [
+        { label: '名称', render: function (t) { return t.name; } },
+        { label: '编码', width: 110, render: function (t) { return el('span', { class: 'mono', text: t.code }); } },
+        {
+          label: '使用次数', width: 100, align: 'right', render: function (t) {
+            return el('span', { class: 'mono', text: String(t.usageCount) });
+          }
+        },
+        {
+          label: '状态', width: 90, render: function (t) {
+            return el('span', {
+              class: 'tag ' + (t.status === 'ACTIVE' ? 'tag--ok' : 'tag--quiet'),
+              text: t.status === 'ACTIVE' ? '启用' : '停用'
+            });
+          }
+        },
+        {
+          label: '操作', width: 190, align: 'right', render: function (t) {
+            var wrap = el('div', { class: 'row-acts' });
+            wrap.appendChild(el('button', {
+              class: 'link-btn', attrs: { type: 'button' }, text: '改名',
+              onClick: function (e) {
+                e.stopPropagation();
+                openForm('改名 · ' + t.name, [
+                  { key: 'name', label: '类型名称', placeholder: '最多 20 字', value: t.name }
+                ], '保存', function (v) {
+                  if (!v.name || !v.name.trim()) throw new Error('请填写类型名称');
+                  return act(api.put('/admin/leave-types/' + t.id, { name: v.name.trim() }), '已保存');
+                });
+              }
+            }));
+            wrap.appendChild(el('button', {
+              class: 'link-btn' + (t.status === 'ACTIVE' ? ' link-btn--danger' : ''),
+              attrs: { type: 'button' },
+              text: t.status === 'ACTIVE' ? '停用' : '启用',
+              onClick: function (e) {
+                e.stopPropagation();
+                var next = t.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE';
+                if (next === 'DISABLED' && !confirm('停用后学生端不再显示「' + t.name + '」，历史申请仍可正常查看。确认停用？')) return;
+                act(api.put('/admin/leave-types/' + t.id + '/status', { status: next }), next === 'ACTIVE' ? '已启用' : '已停用');
+              }
+            }));
+            wrap.appendChild(el('button', {
+              class: 'link-btn link-btn--danger', attrs: { type: 'button' }, text: '删除',
+              onClick: function (e) {
+                e.stopPropagation();
+                if (!confirm('删除后不可恢复；已被申请使用过的类型不能删除（只能停用）。确认删除「' + t.name + '」？')) return;
+                act(api.del('/admin/leave-types/' + t.id), '已删除');
+              }
+            }));
+            return wrap;
+          }
+        }
+      ],
+      rows: all
+    }));
+  };
 })();

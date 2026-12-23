@@ -8,6 +8,7 @@ import com.campusleave.common.PageResult;
 import com.campusleave.domain.entity.*;
 import com.campusleave.domain.mapper.*;
 import com.campusleave.security.CurrentUser;
+import com.campusleave.service.LeaveTypeService;
 import com.campusleave.storage.FileUrlSigner;
 import com.campusleave.student.EffectiveStatus;
 import lombok.RequiredArgsConstructor;
@@ -48,6 +49,8 @@ public class TeacherQueryService {
     private final NotificationMapper notificationMapper;
     /** 材料 URL 签名（P0-3：/files/** 不再匿名可读，出 URL 时补 exp+sig） */
     private final FileUrlSigner fileUrlSigner;
+    /** 请假类型字典（V1.4：中文名来自 leave_type 表） */
+    private final LeaveTypeService leaveTypeService;
 
     // ==================== 6.1 工作台 ====================
 
@@ -796,10 +799,8 @@ public class TeacherQueryService {
         return "OFF_CAMPUS".equals(scene) ? "离校" : "校内";
     }
 
-    public static String typeLabel(String type) {
-        if ("SICK".equals(type)) return "病假";
-        if ("PERSONAL".equals(type)) return "事假";
-        return "其他";
+    public String typeLabel(String type) {
+        return leaveTypeService.label(type);
     }
 
     /** 材料类型（与小程序 format.materialLabel 保持同一套中文） */

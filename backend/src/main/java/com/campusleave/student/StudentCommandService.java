@@ -7,6 +7,7 @@ import com.campusleave.common.NotificationService;
 import com.campusleave.domain.entity.*;
 import com.campusleave.domain.mapper.*;
 import com.campusleave.security.CurrentUser;
+import com.campusleave.service.LeaveTypeService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -45,9 +46,8 @@ public class StudentCommandService {
 
     private static final DateTimeFormatter DT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    /** 合法枚举（与 03_API 字典一致，前端下拉框同源） */
+    /** 合法场景枚举（与 03_API 字典一致，前端下拉框同源） */
     private static final Set<String> SCENES = Set.of("OFF_CAMPUS", "ON_CAMPUS");
-    private static final Set<String> TYPES = Set.of("SICK", "PERSONAL", "OTHER");
     /** 材料类型白名单：为空时落 OTHER */
     private static final Set<String> MATERIAL_TYPES = Set.of("MEDICAL_PROOF", "LEAVE_FORM", "OTHER");
 
@@ -66,6 +66,8 @@ public class StudentCommandService {
     private final StudentQueryService queryService;
     /** 销假完成的事务边界（独立 Bean，避免类内自调用导致 @Transactional 失效） */
     private final CheckinCompletionService completionService;
+    /** 请假类型字典（V1.4：合法性由 leave_type 表决定，不再写死 SICK/PERSONAL/OTHER） */
+    private final LeaveTypeService leaveTypeService;
 
     // ==================== 5.2 提交申请 ====================
 
@@ -91,14 +93,12 @@ public class StudentCommandService {
         }
 
         // ② 枚举校验：不能只靠前端下拉框，接口是可以被直接调用的。
-        //    leave_scene 有 DB CHECK 兜底（会变成 500），leave_type 没有 CHECK，
-        //    脏值会一路存进库并显示成"其他"，所以两者都在这里挡住。
+        //    leave_scene 有 DB CHECK 兜底（会变成 500）；leave_type 是字典表驱动的
+        //    （V1.4 删掉了固定 CHECK），这里必须在服务层挡住不存在/已停用的类型。
         if (!SCENES.contains(req.getLeaveScene())) {
             throw new BizException(ErrorCode.BAD_PARAM, "请假场景只能是 OFF_CAMPUS 或 ON_CAMPUS");
         }
-        if (!TYPES.contains(req.getLeaveType())) {
-            throw new BizException(ErrorCode.BAD_PARAM, "请假类型只能是 SICK / PERSONAL / OTHER");
-        }
+        leaveTypeService.assertUsable(req.getLeaveType());
 
         // ③ 时间解析与合法性
         LocalDateTime start = parseTime(req.getStartTime());

@@ -32,6 +32,8 @@ import java.util.Map;
 public class DictService {
 
     private final SystemConfigMapper configMapper;
+    /** 请假类型走 leave_type 表（管理员可增删改，V1.4），不再硬编码 */
+    private final LeaveTypeService leaveTypeService;
 
     /**
      * 返回全部字典。
@@ -44,11 +46,8 @@ public class DictService {
                 item("OFF_CAMPUS", "离校请假"),
                 item("ON_CAMPUS", "校内请假")));
 
-        // 请假类型
-        data.put("leaveTypes", List.of(
-                item("SICK", "病假"),
-                item("PERSONAL", "事假"),
-                item("OTHER", "其他")));
+        // 请假类型：读 leave_type 表（只返回 ACTIVE，管理端改动后自动生效）
+        data.put("leaveTypes", leaveTypeService.activeOptions());
 
         // 申请主状态（6 个持久状态，effective_status 由后端按时间计算，不在字典里）
         data.put("applicationStatus", List.of(

@@ -235,9 +235,12 @@ Page({
     // ---- 主卡片 ----
     // 拆成两级：状态词是用户第一眼要找的，类型是补充说明。
     // 原来拼成一句"待审批 · 离校 · 病假"，三个信息等重，反而没有重点。
-    const sceneType = chip.label + ' · ' + F.sceneLabel(hero.leaveScene) + ' · ' + F.typeLabel(hero.leaveType)
+    // 类型中文优先取后端给的类型名（来自 leave_type 表，管理员改名后立即生效），
+    // 老接口没有该字段时回退到本地内置映射
+    const typeLabel = hero.leaveTypeLabel || F.typeLabel(hero.leaveType)
+    const sceneType = chip.label + ' · ' + F.sceneLabel(hero.leaveScene) + ' · ' + typeLabel
     const stateMain = chip.label
-    const stateSub = F.sceneLabel(hero.leaveScene) + ' · ' + F.typeLabel(hero.leaveType)
+    const stateSub = F.sceneLabel(hero.leaveScene) + ' · ' + typeLabel
 
     // 区间文字
     let rangeText = ''

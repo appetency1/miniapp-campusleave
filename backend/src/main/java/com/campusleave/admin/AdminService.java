@@ -8,6 +8,7 @@ import com.campusleave.common.PageResult;
 import com.campusleave.domain.entity.*;
 import com.campusleave.domain.mapper.*;
 import com.campusleave.security.CurrentUser;
+import com.campusleave.service.LeaveTypeService;
 import com.campusleave.student.EffectiveStatus;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -52,6 +53,8 @@ public class AdminService {
     private final PasswordEncoder passwordEncoder;
     private final WxBindingMapper wxBindingMapper;
     private final WxUnbindRequestMapper wxAppealMapper;
+    /** 请假类型字典（V1.4：管理员维护，展示中文名也走它） */
+    private final LeaveTypeService leaveTypeService;
 
     // ==================== 7.1 账号 ====================
 
@@ -565,7 +568,7 @@ public class AdminService {
             Map.Entry<String, Long> e = sorted.get(i);
             if (i < 3) {
                 Map<String, Object> row = new LinkedHashMap<>();
-                row.put("name", typeLabel(e.getKey()));
+                row.put("name", leaveTypeService.label(e.getKey()));
                 row.put("value", e.getValue());
                 row.put("pct", typeSum == 0 ? 0 : Math.round(e.getValue() * 1000.0 / typeSum) / 10.0);
                 types.add(row);
@@ -652,7 +655,7 @@ public class AdminService {
             m.put("studentName", u == null ? "—" : u.getRealName());
             m.put("className", sp == null ? "" : clsMap.getOrDefault(sp.getClassId(), ""));
             m.put("scene", "OFF_CAMPUS".equals(a.getLeaveScene()) ? "离校" : "校内");
-            m.put("type", typeLabel(a.getLeaveType()));
+            m.put("type", leaveTypeService.label(a.getLeaveType()));
             m.put("start", a.getStartTime() == null ? "" : DT.format(a.getStartTime()));
             m.put("end", a.getEndTime() == null ? "" : DT.format(a.getEndTime()));
             m.put("status", a.getStatus());
@@ -661,17 +664,6 @@ public class AdminService {
             rows.add(m);
         }
         return rows;
-    }
-
-    private static String typeLabel(String code) {
-        if (code == null) return "其他";
-        switch (code) {
-            case "SICK": return "病假";
-            case "PERSONAL": return "事假";
-            case "PUBLIC": return "公假";
-            case "OTHER": return "其他";
-            default: return code;
-        }
     }
 
 
@@ -746,7 +738,7 @@ public class AdminService {
             m.put("className", sp == null ? "" : clsMap.getOrDefault(sp.getClassId(), ""));
             m.put("scene", "OFF_CAMPUS".equals(a.getLeaveScene()) ? "离校" : "校内");
             m.put("sceneCode", a.getLeaveScene());
-            m.put("type", typeLabel(a.getLeaveType()));
+            m.put("type", leaveTypeService.label(a.getLeaveType()));
             m.put("typeCode", a.getLeaveType());
             m.put("start", a.getStartTime() == null ? "" : DT.format(a.getStartTime()));
             m.put("end", a.getEndTime() == null ? "" : DT.format(a.getEndTime()));
@@ -896,5 +888,27 @@ public class AdminService {
             r.setReviewNote(t.length() > 200 ? t.substring(0, 200) : t);
         }
         wxAppealMapper.updateById(r);
+    }
+
+    // ==================== 7.8 请假类型管理（V1.4） ====================
+
+    public List<Map<String, Object>> leaveTypes() {
+        return leaveTypeService.adminList();
+    }
+
+    public Map<String, Object> createLeaveType(String name) {
+        return leaveTypeService.create(name);
+    }
+
+    public void renameLeaveType(Long id, String name) {
+        leaveTypeService.rename(id, name);
+    }
+
+    public void setLeaveTypeStatus(Long id, String status) {
+        leaveTypeService.setStatus(id, status);
+    }
+
+    public void deleteLeaveType(Long id) {
+        leaveTypeService.delete(id);
     }
 }

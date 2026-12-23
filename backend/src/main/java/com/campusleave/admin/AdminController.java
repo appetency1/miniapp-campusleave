@@ -197,4 +197,39 @@ public class AdminController {
         CurrentUser.requireRole("ADMIN");
         return Result.ok(service.stats(startDate, endDate));
     }
+
+    // ---------------- 7.8 请假类型管理（V1.4） ----------------
+
+    @GetMapping("/leave-types")
+    public Result<List<Map<String, Object>>> leaveTypes() {
+        CurrentUser.requireRole("ADMIN");
+        return Result.ok(service.leaveTypes());
+    }
+
+    @PostMapping("/leave-types")
+    public Result<Map<String, Object>> createLeaveType(@RequestBody Map<String, String> body) {
+        CurrentUser.requireRole("ADMIN");
+        return Result.ok(service.createLeaveType(body == null ? null : body.get("name")));
+    }
+
+    @PutMapping("/leave-types/{id}")
+    public Result<Void> renameLeaveType(@PathVariable Long id, @RequestBody Map<String, String> body) {
+        CurrentUser.requireRole("ADMIN");
+        service.renameLeaveType(id, body == null ? null : body.get("name"));
+        return Result.ok();
+    }
+
+    @PutMapping("/leave-types/{id}/status")
+    public Result<Void> setLeaveTypeStatus(@PathVariable Long id, @RequestBody Map<String, String> body) {
+        CurrentUser.requireRole("ADMIN");
+        service.setLeaveTypeStatus(id, body == null ? null : body.get("status"));
+        return Result.ok();
+    }
+
+    @DeleteMapping("/leave-types/{id}")
+    public Result<Void> deleteLeaveType(@PathVariable Long id) {
+        CurrentUser.requireRole("ADMIN");
+        service.deleteLeaveType(id);
+        return Result.ok();
+    }
 }
