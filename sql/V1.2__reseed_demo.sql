@@ -26,7 +26,7 @@
 --       "我什么时候申请过续假"。要演示"续假审批中"，现场点一下申请续假即可。
 --
 -- 幂等：先按学生清空既有数据再插入，可反复执行。
--- 依赖：V1.0__schema.sql + V1.0__seed.sql + V1.1__seed_demo.sql 已执行。
+-- 依赖：V1.0__schema.sql + V1.0__seed.sql + V1.1__seed_demo.sql + V1.5__idempotency.sql 已执行。
 -- =============================================================
 
 SET NAMES utf8mb4;
@@ -55,6 +55,8 @@ DELETE FROM leave_application   WHERE student_id IN (@stu1, @stu2);
 DELETE FROM notification
  WHERE business_type = 'APPLICATION'
    AND business_id NOT IN (SELECT id FROM leave_application);
+-- 幂等记录（V1.5）：探针同键重放留下的缓存一并清掉，避免演示时重放旧响应
+DELETE FROM idempotency_record;
 
 -- -------------------------------------------------------------
 -- 2. 李同学：1 条进行中 + 3 条已结束

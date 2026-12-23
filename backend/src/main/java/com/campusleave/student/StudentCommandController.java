@@ -2,6 +2,7 @@ package com.campusleave.student;
 
 import com.campusleave.common.Result;
 import com.campusleave.security.CurrentUser;
+import com.campusleave.service.IdempotencyService;
 import jakarta.validation.Valid;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
@@ -21,12 +22,19 @@ import java.util.Map;
 public class StudentCommandController {
 
     private final StudentCommandService commandService;
+    /** 幂等键（03 §1.6）：10 分钟内同键返回首次结果 */
+    private final IdempotencyService idempotencyService;
 
-    /** 提交申请（03 §5.2） */
+    /** 提交申请（03 §5.2）。带 Idempotency-Key 时：10 分钟内同键直接回放首次结果（03 §1.6） */
     @PostMapping("/applications")
-    public Result<Map<String, Object>> submit(@Valid @RequestBody SubmitApplicationRequest req) {
+    public Result<Map<String, Object>> submit(@Valid @RequestBody SubmitApplicationRequest req,
+                                              @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
         CurrentUser.requireRole("STUDENT");
-        return Result.ok(commandService.submit(req));
+        Map<String, Object> cached = idempotencyService.replay("SUBMIT_APPLICATION", idemKey);
+        if (cached != null) return Result.ok(cached);
+        Map<String, Object> data = commandService.submit(req);
+        idempotencyService.remember("SUBMIT_APPLICATION", idemKey, data);
+        return Result.ok(data);
     }
 
     /** 撤回（03 §5.5，仅待审批） */
@@ -71,12 +79,17 @@ public class StudentCommandController {
                 body == null ? null : body.getEvidenceUrl()));
     }
 
-    /** 申请续假（03 §5.10） */
+    /** 申请续假（03 §5.10）。带 Idempotency-Key 时同样回放首次结果（03 §1.6） */
     @PostMapping("/applications/{id}/extensions")
     public Result<Map<String, Object>> extension(@PathVariable Long id,
-                                                 @RequestBody ExtensionBody body) {
+                                                 @RequestBody ExtensionBody body,
+                                                 @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
         CurrentUser.requireRole("STUDENT");
-        return Result.ok(commandService.applyExtension(id, body.getRequestedEndTime(), body.getReason()));
+        Map<String, Object> cached = idempotencyService.replay("APPLY_EXTENSION", idemKey);
+        if (cached != null) return Result.ok(cached);
+        Map<String, Object> data = commandService.applyExtension(id, body.getRequestedEndTime(), body.getReason());
+        idempotencyService.remember("APPLY_EXTENSION", idemKey, data);
+        return Result.ok(data);
     }
 
     /** 撤回续假（03 §5.11） */
