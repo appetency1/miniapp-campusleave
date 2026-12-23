@@ -46,11 +46,10 @@
         style="transform: translateX({{item.offsetX}}px);"
         data-id="{{item.id}}"
         data-idx="{{index}}"
-        bindtap="onTapMsg"
         bindtouchstart="onTouchStart"
         bindtouchmove="onTouchMove"
         bindtouchend="onTouchEnd"
-        bindtouchcancel="onTouchEnd"
+        bindtouchcancel="onTouchCancel"
       >
         <!-- 未读竖线 -->
         <view class="msg__bar"></view>

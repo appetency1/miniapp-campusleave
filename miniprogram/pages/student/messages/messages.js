@@ -108,17 +108,7 @@ Page({
    * 注意别写成"已读才跳、未读只标已读"——那样用户点第一条新消息毫无反应，
    * 必须点第二次才进得去，是明显的体感 bug。
    */
-  async onTapMsg(e) {
-    // 刚滑完不算点（部分机型滑动后仍会补发 tap）
-    if (this.justSwiped) return
-
-    // 有行展开时，点一下只负责收起，不触发跳转
-    if (this.openIdx >= 0) {
-      this.closeOpen()
-      return
-    }
-
-    const id = e.currentTarget.dataset.id
+  async openMessage(id) {
     const idx = this.data.list.findIndex(m => m.id === id)
     if (idx < 0) return
 
@@ -172,6 +162,7 @@ Page({
       idx,
       startX: t.clientX,
       startY: t.clientY,
+      startTime: Date.now(),
       startOffset: this.data.list[idx].offsetX || 0,
       dir: '',
       moved: false
@@ -227,12 +218,32 @@ Page({
     }
     this.setData({ dragging: false, dragIdx: -1 })
 
-    // 只有真的把行拖动了（位移 > 8px）才吞掉随后的 tap；
-    // 没拖动过的点击（哪怕是轻微抖动）必须原样放行去进详情。
-    if (draggedPx > 8) {
-      this.justSwiped = true
-      setTimeout(() => { this.justSwiped = false }, 260)
+    // 点击判定自己做，不依赖小程序的 tap 事件：
+    // 行上同时绑了 touchstart / touchmove / touchend 后，真机上的 tap 并不可靠
+    // （整个触摸序列被吞掉、tap 根本不派发），表现为"点消息毫无反应"。
+    // 这里只要「没定过方向（位移 < 12px）+ 实际拖动 ≤ 8px + 500ms 内松手」就当点击。
+    const isTap = !tc.dir && draggedPx <= 8 && (Date.now() - tc.startTime) < 500
+    if (!isTap) return
+
+    // 有行展开时，点一下只负责收起，不触发跳转
+    if (this.openIdx >= 0) {
+      this.closeOpen()
+      return
     }
+    const row = this.data.list[tc.idx]
+    if (row && row.id != null) this.openMessage(row.id)
+  },
+
+  onTouchCancel() {
+    const tc = this.touch
+    this.touch = null
+    if (tc && tc.dir === 'x' && this.data.list[tc.idx]) {
+      const off = this.data.list[tc.idx].offsetX || 0
+      const open = off < this.maxOffset * 0.4
+      this.openIdx = open ? tc.idx : -1
+      this.setOffset(tc.idx, open ? this.maxOffset : 0)
+    }
+    this.setData({ dragging: false, dragIdx: -1 })
   },
 
   /**
