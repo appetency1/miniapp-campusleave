@@ -87,12 +87,12 @@ if tt:
               all(k in rows[0] for k in ["id", "no", "name", "cls", "phone", "total", "approved", "completed", "current"]),
               "首行=%s" % list(rows[0].keys())[:6])
 
-    # 分页上限锁定：请求 size=200 时后端必须夹到 100（否则前端以为拿到全量）
-    st, b = call("GET", "/teacher/applications?tab=records&size=200", None, tt)
+    # 分页上限锁定（V1.8 起 MAX_SIZE=200）：请求 size=500 时必须夹到 200
+    st, b = call("GET", "/teacher/applications?tab=records&size=500", None, tt)
     cap = (b.get("data") or {}).get("size")
     cap_rows = len((b.get("data") or {}).get("list") or [])
-    check("分页上限：size=200 被夹到 100 且返回条数不超过 100",
-          cap == 100 and cap_rows <= 100, "size=%s rows=%d" % (cap, cap_rows))
+    check("分页上限：size=500 被夹到 200 且返回条数不超过 200",
+          cap == 200 and cap_rows <= 200, "size=%s rows=%d" % (cap, cap_rows))
 
     st, b = call("GET", "/teacher/stats", None, tt)
     d = b.get("data") or {}

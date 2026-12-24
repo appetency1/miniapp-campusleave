@@ -59,6 +59,10 @@ public class FileUrlSigner {
         if (path == null || path.isBlank()) {
             return null;
         }
+        // 只对本站上传目录下的相对路径签名：防止历史脏数据/外部 URL 被包装成"已签名"链接
+        if (!path.startsWith("/files/")) {
+            return null;
+        }
         // 已经是带查询串的地址（理论上不该出现），直接返回，避免二次拼接出错
         if (path.contains("?")) {
             return path;

@@ -21,6 +21,7 @@ public class IdempotencyRecord {
     private Long userId;
     private String scope;         // SUBMIT_APPLICATION / APPLY_EXTENSION
     private String idemKey;       // 请求头 Idempotency-Key
+    private String requestHash;   // 请求体 SHA-256（同键不同内容判冲突，V1.8）
     private String responseJson;  // 首次成功响应的 data
     private LocalDateTime createdAt;
 }

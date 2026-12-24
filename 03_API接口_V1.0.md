@@ -79,6 +79,7 @@ Token 有效期：7 天（毕设简化，不做 refresh token）
 | 40902 | 409 | 已存在待审批续假 |
 | 40903 | 409 | 时间与已有有效申请重叠 |
 | 40904 | 409 | 重复提交（幂等键冲突） |
+| — | — | 同键不同请求体：复用 40901（换 Idempotency-Key 重试） |
 | 42201 | 422 | 当前 effective_status 不允许该动作 |
 | 42202 | 422 | 定位校验未通过（距离超范围） |
 | 42203 | 422 | 核验记录不可处理（已关闭 / 已销假取代） |
@@ -94,11 +95,11 @@ Token 有效期：7 天（毕设简化，不做 refresh token）
 ### 1.5 分页与排序
 
 ```text
-请求：page（默认 1）、size（默认 20，最大 100）
+请求：page（默认 1）、size（默认 20，最大 200）
 响应：{ "list": [], "total": 0, "page": 1, "size": 20 }
 ```
 
-> **与服务端入口的关系**：Controller 上统一走 `PageQuery.clampPage/clampSize` 夹取 —— `page < 1` 按 1 处理，`size` 超界按 100 处理，**越界不报错**，避免前端因参数问题突然 400。
+> **与服务端入口的关系**：Controller 上统一走 `PageQuery.clampPage/clampSize` 夹取 —— `page < 1` 按 1 处理，`size` 超界按 200 处理，**越界不报错**，避免前端因参数问题突然 400。
 > **未实现 `sort`**：排序在各接口内部固定（待审批按提交时间升序、记录按提交时间降序），不开放前端传排序字段。原稿的 `sort=created_at,desc` 属于预留，实现时未做。
 > **上限取 100 的理由**：最大的列表是全校申请记录，演示与造数量级在百条；100 条够翻页展示，又不至于被当成导出接口。
 
@@ -106,7 +107,7 @@ Token 有效期：7 天（毕设简化，不做 refresh token）
 
 | 场景 | 机制 |
 |---|---|
-| 创建申请 / 续假 | 请求头 `Idempotency-Key: <uuid>`（可选，推荐带）。V1.5 起服务端 10 分钟内同键回放首次成功响应（`idempotency_record` 表，键 = user_id + scope + key）；不带 / 过期 / 换键仍按 `(student_id, leave_scene, start_time, end_time)` 查重（时间重叠 40903） |
+| 创建申请 / 续假 | 请求头 `Idempotency-Key: <uuid>`（可选，推荐带）。V1.5 起服务端 10 分钟内同键回放首次成功响应（`idempotency_record` 表，键 = user_id + scope + key）；V1.8 起记录请求体 SHA-256 `request_hash`：**同键不同内容 → 40901**（不再静默回放）；不带 / 过期 / 换键仍按 `(student_id, leave_scene, start_time, end_time)` 查重（时间重叠 40903） |
 | 审批 / 销假 / 核验 | 条件更新 `WHERE status='...'`，`affected_rows=0` → 40901 |
 | 提交申请时间冲突 | 事务内 `SELECT ... FOR UPDATE` 锁学生行后复查，冲突 → 40903 |
 | 续假并发 | `pending_app_id` 唯一键拦截第二条 PENDING → 40902 |
@@ -209,6 +210,12 @@ Token 有效期：7 天（毕设简化，不做 refresh token）
 | 67 | DELETE | /student/messages/{id} | 学生 | 删除消息（软删除，V1.5） |
 | 68 | POST | /student/messages/{id}/unread | 学生 | 标为未读（V1.5） |
 | 69 | POST | /admin/classes/{classId}/counselor | 管理员 | 原子改派辅导员（V1.6） |
+| 70 | POST | /teacher/applications/{id}/revoke | 教师 | 撤销批准（V1.9，未开始或开始 2h 内） |
+| 71 | POST | /admin/applications/{id}/approve | 管理员 | 代批（V1.9，待办池/纠错） |
+| 72 | POST | /admin/applications/{id}/reject | 管理员 | 代驳回（V1.9） |
+| 73 | POST | /admin/applications/{id}/reopen | 管理员 | 重开已驳回/撤回/取消的申请（V1.9） |
+| 74 | POST | /admin/applications/{id}/close | 管理员 | 强制关闭（V1.9） |
+| 75 | POST | /admin/applications/{id}/assign | 管理员 | 待审批申请指派教师（V1.9） |
 
 ---
 
@@ -544,16 +551,20 @@ POST /api/v1/student/applications
 
 ```text
 1. 账号、角色、学生资料完整
-2. 班级已配置辅导员（否则 42204）
-3. 枚举合法：leaveScene ∈ {OFF_CAMPUS, ON_CAMPUS}，leaveType ∈ {SICK, PERSONAL, OTHER}（否则 40001）
+2. 审批辅导员解析（V1.9）：班级有辅导员 → 写入 approver_teacher_id；没有辅导员不再拒绝（旧版 42204），
+   申请进入管理员待办池（approver_teacher_id = NULL）
+3. 枚举合法：leaveScene ∈ {OFF_CAMPUS, ON_CAMPUS}，leaveType ∈ 可用 leave_type（否则 40001）
 4. startTime < endTime（40002）
-5. startTime 不早于当前时间（40002，Service 层）
+5. startTime 不早于当前时间（40002）；V1.9 例外：整段已结束（endTime ≤ now）自动判定为「事后补假」
+   is_retroactive=1 并允许提交（部分过去、部分未来仍 40002）
 5.1 ON_CAMPUS 时时长 ≤ `ON_CAMPUS_MAX_HOURS` 小时（system_config，默认 24，40001）
 5.2 本人不存在逾期未销假申请（APPROVED 且 actual_end_time IS NULL 且 end_time ≤ 当前时间，42201）
+5.3 单次时长 ≤ `MAX_LEAVE_DAYS` 天（system_config，默认 7，42201，提示走线下学院审批）
+5.4 病假（leaveType=SICK）且时长 > 48 小时：必须至少上传 1 个材料（40001）
 6. OFF_CAMPUS 时 destination 必填且至少 2 个字符（40001）；ON_CAMPUS 可空
 7. contactPhone 必填且匹配 ^1[3-9]\d{9}$（40001，前后端同校验）
-8. 与本人有效申请（PENDING / APPROVED）无重叠（40903）
-9. 材料规则校验（首版：全部选填）
+8. 与本人有效申请（PENDING / APPROVED）无重叠（40903）；也不得与本人待审续假可能延长的区间重叠（40903）
+9. 材料规则校验（V1.8：fileUrl 必须形如 /files/yyyy/MM/uuid.ext 且登记为本人上传 uploaded_file，否则 40001）
 ```
 
 > `destination` 与 `contactPhone` 都是**硬性必填**。原稿写"建议填写（非强制）"，实现时按"辅导员要知道人去哪、出事能联系上"改成强制；数据库层没有加对应 CHECK（MySQL CHECK 无法表达"仅离校时必填"），由 Service 统一把守。
@@ -690,6 +701,7 @@ distance = Haversine(点, 校园中心)
 ```
 
 > 未通过时插入 `leave_checkin_log`（GPS / FAILED / NONE，记录 distance_m），不改变主状态。
+> 精度容差（V1.8）：`accuracy` 若传入必须 ≤ `CHECKIN_MAX_ACCURACY_M`（默认 100 米），否则 40001 要求重新定位。
 
 ### 5.9 申请人工核验
 
@@ -712,7 +724,7 @@ POST /api/v1/student/applications/{id}/checkin/manual-review
 
 错误：42203（无 GPS 失败记录 / 已有待审核验）、40901。
 
-> 实现：新建一条 `leave_checkin_log`（`check_type=MANUAL_REVIEW`、`check_result=FAILED`、`review_status=PENDING_REVIEW`、`distance_m` 复制最近一条 GPS FAILED 的距离、`evidence_url` 保存请求里的 `evidenceUrl`），**不改写原 GPS 记录**（配合《开发方案 V1.0》D-01，符合 02 §12.3 矩阵）。`evidenceUrl` 只收本站上传接口返回的相对路径（以 `/files/` 开头，≤500 字符），可为空；教师核验详情里以签名 URL 返回 `evidenceUrl`。学生每次申请核验留一条独立记录，"驳回后再次申请"天然成立。
+> 实现：新建一条 `leave_checkin_log`（`check_type=MANUAL_REVIEW`、`check_result=FAILED`、`review_status=PENDING_REVIEW`、`distance_m` 复制最近一条 GPS FAILED 的距离、`evidence_url` 保存请求里的 `evidenceUrl`），**不改写原 GPS 记录**（配合《开发方案 V1.0》D-01，符合 02 §12.3 矩阵）。`evidenceUrl` 只收本站上传接口返回、且登记为本人上传的相对路径（V1.8 `uploaded_file`），否则 40001；教师核验详情里以签名 URL 返回 `evidenceUrl`。学生每次申请核验留一条独立记录，"驳回后再次申请"天然成立。
 
 ### 5.10 申请续假
 
@@ -879,6 +891,10 @@ POST /api/v1/teacher/applications/{id}/approve
 4. 创建通知（审批通过）
 ```
 
+- **事后补假（V1.9）**：`is_retroactive=1` 时第 2 步直接写 `status=COMPLETED, actual_end_time=end_time`（日志 PENDING→COMPLETED），不产生逾期。
+- **数据范围（V1.9）**：申请快照 `approver_teacher_id` 等于当前教师时放行（转班后旧待办仍归原辅导员），否则按当前负责班级校验。
+- **撤销批准（V1.9）**：`POST /teacher/applications/{id}/revoke { "reason": "..." }`，仅 `WAITING_START` 或 `IN_PROGRESS` 且开始 ≤ 2 小时；状态退回 PENDING、撤回待审续假、写日志 REVOKE_APPROVE 并通知学生。
+
 错误：40901（已被处理）、40301（非负责班级）、42201。
 
 ### 6.5 驳回
@@ -919,6 +935,8 @@ POST /api/v1/teacher/extensions/{id}/approve
 ```
 
 错误：40901、40902、40903、42201（主申请已 COMPLETED → 续假自动 WITHDRAWN 并返回 40901；**WITHDRAWN 在独立事务里先提交，不会随 40901 回滚**）。
+补充（V1.9）：批准时加锁顺序 `leave_application → leave_extension`（FOR UPDATE）；`requested_end_time` 必须晚于当前 `end_time`；
+提交续假时 `requested_end_time - baseline ≤ MAX_LEAVE_DAYS`（默认 7 天，超过 42201）。
 
 ### 6.8 续假驳回
 
@@ -1065,7 +1083,7 @@ POST   /api/v1/admin/classes/{classId}/counselor   { "teacherId": 2 }   // 原�
 
 - `teacherId` **全链路统一是 `user.id`**（与 `/admin/users` 返回的 `id` 同一套主键）；GET 返回值、POST/PUT 入参、查询过滤都按 user.id。`teacher_class.teacher_id` 存 `teacher_profile.id`，只在服务端换算一次。
 - `class_id` 唯一（一个班级只能有一个辅导员），重复绑定 40901。
-- 解绑后该班级学生提交申请会被拒绝（42204），需先重新绑定。
+- 解绑后该班级学生提交申请会进入管理员待办池（V1.9；旧版直接 42204 拒绝已取消）。
 - **改派**走 `POST /admin/classes/{classId}/counselor`：同一事务内「查旧绑定（FOR UPDATE）→ 换人 / 无旧绑定则新建」，选的是原辅导员时无操作返回 `changed=false`。前端不再「先 DELETE 再 POST」，避免后一步失败留下无辅导员班级。
 
 ### 7.4 系统配置
@@ -1123,7 +1141,22 @@ GET /api/v1/admin/applications?scope=pending|done|all&review=PENDING_REVIEW&keyw
 - 列表行比教师端多带 `needReview`、`approvedByName`、`cancelReason`。
 - 分页在数据库完成（`selectPage`，2026-12-23 起；此前为全表加载 + 内存切片）；关键词先把姓名/学号/班级名解析成学生 id 再过滤，只加载本页关联数据。
 
-> 7.6 / 7.7 是后台概览页与全校列表页的支撑接口，原稿没有规划。管理端只读，**不提供审批/核验动作**（审批归辅导员，见 §6）。
+> 7.6 / 7.7 支撑后台概览与全校列表。V1.9 起管理端增加**代批 / 纠错**动作（待办池、误操作重开/关闭），见 §7.8；核验动作仍归辅导员（§6）。
+>
+> §7.7 参数补充（V1.8/V1.9）：`status=REJECTED|APPROVED|COMPLETED|PENDING` 后端按主状态过滤；`pool=true` 只返回 `PENDING 且 approver_teacher_id IS NULL` 的管理员待办池。
+
+### 7.8 管理员代批与纠错（V1.9）
+
+```text
+POST /api/v1/admin/applications/{id}/approve  { "comment": "..." }   PENDING → APPROVED（补假直接 COMPLETED）
+POST /api/v1/admin/applications/{id}/reject   { "reason": "..." }    PENDING → REJECTED
+POST /api/v1/admin/applications/{id}/reopen   { "reason": "..." }    REJECTED/WITHDRAWN/CANCELLED → PENDING
+POST /api/v1/admin/applications/{id}/close    { "reason": "..." }    PENDING/APPROVED（未完成）→ CANCELLED
+POST /api/v1/admin/applications/{id}/assign   { "teacherId": 2 }     待审批申请指派给某位教师（user.id）
+```
+
+- 日志 action 分别为 `ADMIN_APPROVE` / `ADMIN_REJECT` / `ADMIN_REOPEN` / `ADMIN_CLOSE`，并通知学生；指派通知教师 `APPLICATION_ASSIGNED`。
+- 停用教师（`PUT /admin/users/{id}/status`）时，其名下待审批申请 `approver_teacher_id` 清空并回到管理员待办池（通知管理员 `APPLICATION_POOL`）。
 
 ---
 

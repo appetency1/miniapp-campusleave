@@ -30,10 +30,11 @@ public class StudentCommandController {
     public Result<Map<String, Object>> submit(@Valid @RequestBody SubmitApplicationRequest req,
                                               @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
         CurrentUser.requireRole("STUDENT");
-        Map<String, Object> cached = idempotencyService.replay("SUBMIT_APPLICATION", idemKey);
+        String reqHash = idempotencyService.hash(req);
+        Map<String, Object> cached = idempotencyService.replay("SUBMIT_APPLICATION", idemKey, reqHash);
         if (cached != null) return Result.ok(cached);
         Map<String, Object> data = commandService.submit(req);
-        idempotencyService.remember("SUBMIT_APPLICATION", idemKey, data);
+        idempotencyService.remember("SUBMIT_APPLICATION", idemKey, reqHash, data);
         return Result.ok(data);
     }
 
@@ -85,10 +86,11 @@ public class StudentCommandController {
                                                  @RequestBody ExtensionBody body,
                                                  @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
         CurrentUser.requireRole("STUDENT");
-        Map<String, Object> cached = idempotencyService.replay("APPLY_EXTENSION", idemKey);
+        String reqHash = idempotencyService.hash(id + "|" + body.getRequestedEndTime() + "|" + body.getReason());
+        Map<String, Object> cached = idempotencyService.replay("APPLY_EXTENSION", idemKey, reqHash);
         if (cached != null) return Result.ok(cached);
         Map<String, Object> data = commandService.applyExtension(id, body.getRequestedEndTime(), body.getReason());
-        idempotencyService.remember("APPLY_EXTENSION", idemKey, data);
+        idempotencyService.remember("APPLY_EXTENSION", idemKey, reqHash, data);
         return Result.ok(data);
     }
 

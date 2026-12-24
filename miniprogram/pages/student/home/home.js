@@ -472,18 +472,23 @@ Page({
 
   /** 校内请假：二次确认后直接完成（不需要定位） */
   confirmOnCampusCheckin(hero) {
+    if (this._confirmingCheckin) return
     wx.showModal({
       title: '确认结束本次请假',
       content: '确认后本次请假将标记为已完成，不可撤销。',
       confirmText: '确认结束',
       success: async (res) => {
         if (!res.confirm) return
+        if (this._confirmingCheckin) return
+        this._confirmingCheckin = true
         try {
           await post('/student/applications/' + hero.applicationId + '/checkin/on-campus')
           wx.showToast({ title: '已结束', icon: 'success' })
           this.load()
         } catch (e) {
           wx.showToast({ title: e.message || '操作失败', icon: 'none' })
+        } finally {
+          this._confirmingCheckin = false
         }
       }
     })

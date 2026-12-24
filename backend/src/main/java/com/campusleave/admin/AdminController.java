@@ -191,12 +191,58 @@ public class AdminController {
     public Result<PageResult<Map<String, Object>>> applications(
             @RequestParam(required = false) String scope,
             @RequestParam(required = false) String review,
+            @RequestParam(required = false) String status,
             @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Boolean pool,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
         CurrentUser.requireRole("ADMIN");
-        return Result.ok(service.applications(scope, review, keyword,
+        return Result.ok(service.applications(scope, review, status, keyword, pool,
                 PageQuery.clampPage(page), PageQuery.clampSize(size)));
+    }
+
+    // ---- 7.6 管理员代批 / 纠错（V1.9） ----
+
+    @PostMapping("/applications/{id}/approve")
+    public Result<Map<String, Object>> approveApplication(@PathVariable Long id,
+                                                           @RequestBody(required = false) Map<String, String> body) {
+        CurrentUser.requireRole("ADMIN");
+        return Result.ok(service.approveApplication(id, body == null ? null : body.get("comment")));
+    }
+
+    @PostMapping("/applications/{id}/reject")
+    public Result<Void> rejectApplication(@PathVariable Long id,
+                                          @RequestBody(required = false) Map<String, String> body) {
+        CurrentUser.requireRole("ADMIN");
+        service.rejectApplication(id, body == null ? null : body.get("reason"));
+        return Result.ok();
+    }
+
+    @PostMapping("/applications/{id}/reopen")
+    public Result<Void> reopenApplication(@PathVariable Long id,
+                                          @RequestBody(required = false) Map<String, String> body) {
+        CurrentUser.requireRole("ADMIN");
+        service.reopenApplication(id, body == null ? null : body.get("reason"));
+        return Result.ok();
+    }
+
+    @PostMapping("/applications/{id}/close")
+    public Result<Void> closeApplication(@PathVariable Long id,
+                                         @RequestBody(required = false) Map<String, String> body) {
+        CurrentUser.requireRole("ADMIN");
+        service.closeApplication(id, body == null ? null : body.get("reason"));
+        return Result.ok();
+    }
+
+    @PostMapping("/applications/{id}/assign")
+    public Result<Void> assignApplication(@PathVariable Long id,
+                                          @RequestBody Map<String, Object> body) {
+        CurrentUser.requireRole("ADMIN");
+        Object tid = body == null ? null : body.get("teacherId");
+        if (tid == null) throw new com.campusleave.common.BizException(
+                com.campusleave.common.ErrorCode.BAD_PARAM, "teacherId 必填");
+        service.assignApplication(id, Long.valueOf(String.valueOf(tid)));
+        return Result.ok();
     }
 
     // ---------------- 7.5 全校统计 ----------------

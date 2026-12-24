@@ -57,10 +57,16 @@ Page({
     this.load()
   },
 
+  // 回到本页时重新取详情：材料 URL 带 10 分钟签名，页面停留久了必须换新签名
+  onShow() {
+    if (this.data.id && this._loadedOnce) this.load()
+  },
+
   async load() {
     try {
       const d = await get('/student/applications/' + this.data.id)
       this.applyData(d)
+      this._loadedOnce = true
       this.setData({ loading: false, error: '' })
     } catch (err) {
       this.setData({ loading: false, error: err.message || '加载失败' })
@@ -400,7 +406,9 @@ Page({
         success: (res) => {
           wx.hideLoading()
           if (res.statusCode !== 200) {
-            wx.showToast({ title: '链接已过期，请返回重进', icon: 'none' })
+            // 签名过期：立刻重取详情换新 URL，再提示重试一次
+            this.load()
+            wx.showToast({ title: '链接已刷新，请再点一次', icon: 'none' })
             return
           }
           wx.openDocument({
@@ -411,7 +419,8 @@ Page({
         },
         fail: () => {
           wx.hideLoading()
-          wx.showToast({ title: '下载失败，请重试', icon: 'none' })
+          this.load()
+          wx.showToast({ title: '链接可能已过期，已刷新，请再试一次', icon: 'none' })
         }
       })
       return
@@ -419,7 +428,14 @@ Page({
     const imgs = (this.data.materials || [])
       .filter(x => x.kind === 'image' && x.url)
       .map(x => x.url)
-    wx.previewImage({ current: m.url, urls: imgs.length ? imgs : [m.url] })
+    wx.previewImage({
+      current: m.url,
+      urls: imgs.length ? imgs : [m.url],
+      fail: () => {
+        this.load()
+        wx.showToast({ title: '图片链接已刷新，请再点一次', icon: 'none' })
+      }
+    })
   },
 
   onBack() {

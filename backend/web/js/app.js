@@ -987,7 +987,9 @@
 
     /* 没有 token、也不是演示深链：本来就没有数据可等，直接启动。
        （startRouter 内部的 guard 会把未登录的 hash 改写成 #/login） */
-    if (!ADMIN.api.token() && !demoMatch) {
+    // 注意：demo 参数只在 localhost 生效。局域网用 IP 打开带 ?demo= 的链接时
+    // 既不自动登录也必须正常启动路由（以前两个分支都不进 → 白屏）。
+    if (!ADMIN.api.token() && !(demoMatch && isLocalHost)) {
       startRouter();
       announce();
     }

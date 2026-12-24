@@ -1,6 +1,8 @@
 package com.campusleave.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.campusleave.common.BizException;
+import com.campusleave.common.ErrorCode;
 import com.campusleave.domain.entity.IdempotencyRecord;
 import com.campusleave.domain.mapper.IdempotencyRecordMapper;
 import com.campusleave.security.CurrentUser;
@@ -11,6 +13,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Map;
@@ -42,29 +46,59 @@ public class IdempotencyService {
     private final IdempotencyRecordMapper mapper;
     private final ObjectMapper objectMapper;
 
-    /** 命中未过期记录 → 返回首次响应的 data；没有/过期/校验失败 → null */
-    public Map<String, Object> replay(String scope, String key) {
+    /** 请求体指纹：SHA-256 十六进制；序列化失败返回空串（按不带指纹处理） */
+    public String hash(Object requestBody) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(objectMapper.writeValueAsString(requestBody).getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) sb.append(String.format("%02x", b));
+            return sb.toString();
+        } catch (Exception e) {
+            log.warn("幂等请求指纹计算失败: {}", e.getMessage());
+            return "";
+        }
+    }
+
+    /**
+     * 命中未过期记录 → 返回首次响应的 data；没有/过期/校验失败 → null。
+     *
+     * <p>同一个 Key 但请求体指纹不同 → 40901（V1.8）：以前会静默回放首次结果，
+     * 客户端换内容复用同一 Key 会以为第二次请求成功，实际什么都没发生。
+     */
+    public Map<String, Object> replay(String scope, String key, String requestHash) {
         if (!valid(key)) return null;
+        IdempotencyRecord r;
         try {
             Long uid = CurrentUser.requireUserId();
-            IdempotencyRecord r = mapper.selectOne(
+            r = mapper.selectOne(
                     Wrappers.<IdempotencyRecord>lambdaQuery()
                             .eq(IdempotencyRecord::getUserId, uid)
                             .eq(IdempotencyRecord::getScope, scope)
                             .eq(IdempotencyRecord::getIdemKey, key)
                             .ge(IdempotencyRecord::getCreatedAt, LocalDateTime.now().minus(TTL))
                             .last("LIMIT 1"));
-            if (r == null || r.getResponseJson() == null || r.getResponseJson().isEmpty()) return null;
-            return objectMapper.readValue(r.getResponseJson(), new TypeReference<Map<String, Object>>() {});
         } catch (Exception e) {
             // 幂等缓存是增强能力，读取失败不能阻断正常提交
-            log.warn("幂等回放失败（按首次请求处理）: {}", e.getMessage());
+            log.warn("幂等读取失败（按首次请求处理）: {}", e.getMessage());
+            return null;
+        }
+        if (r == null || r.getResponseJson() == null || r.getResponseJson().isEmpty()) return null;
+        if (r.getRequestHash() != null && !r.getRequestHash().isEmpty()
+                && requestHash != null && !requestHash.isEmpty()
+                && !r.getRequestHash().equals(requestHash)) {
+            throw new BizException(ErrorCode.STATUS_CONFLICT, "同一 Idempotency-Key 对应了不同的请求内容，请更换后重试");
+        }
+        try {
+            return objectMapper.readValue(r.getResponseJson(), new TypeReference<Map<String, Object>>() {});
+        } catch (Exception e) {
+            log.warn("幂等回放解析失败（按首次请求处理）: {}", e.getMessage());
             return null;
         }
     }
 
     /** 记录首次成功响应的 data；同键重复写入则覆盖（例如失败后同键重试成功） */
-    public void remember(String scope, String key, Map<String, Object> data) {
+    public void remember(String scope, String key, String requestHash, Map<String, Object> data) {
         if (!valid(key) || data == null) return;
         try {
             Long uid = CurrentUser.requireUserId();
@@ -75,8 +109,10 @@ public class IdempotencyService {
             mapper.delete(Wrappers.<IdempotencyRecord>lambdaQuery()
                     .lt(IdempotencyRecord::getCreatedAt, now.minus(KEEP)));
 
+            String hash = requestHash == null ? "" : requestHash;
             int updated = mapper.update(null, Wrappers.<IdempotencyRecord>lambdaUpdate()
                     .set(IdempotencyRecord::getResponseJson, json)
+                    .set(IdempotencyRecord::getRequestHash, hash)
                     .set(IdempotencyRecord::getCreatedAt, now)
                     .eq(IdempotencyRecord::getUserId, uid)
                     .eq(IdempotencyRecord::getScope, scope)
@@ -87,6 +123,7 @@ public class IdempotencyService {
             r.setUserId(uid);
             r.setScope(scope);
             r.setIdemKey(key);
+            r.setRequestHash(requestHash == null ? "" : requestHash);
             r.setResponseJson(json);
             r.setCreatedAt(now);
             try {

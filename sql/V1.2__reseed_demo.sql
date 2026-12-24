@@ -245,6 +245,12 @@ SELECT la.id, 'MEDICAL_PROOF', '诊断证明.png',
  WHERE la.application_no IN ('LA202610210002', 'LA202610210003',
                              'LA202610210005', 'LA202610210006');
 
+-- 材料归属登记（V1.8）：让演示材料同样能被"本人上传"校验认可
+INSERT IGNORE INTO `uploaded_file` (`user_id`, `file_url`, `created_at`)
+SELECT `uploaded_by`, `file_url`, `created_at` FROM `leave_material`
+ WHERE `application_id` IN (SELECT id FROM `leave_application`
+   WHERE `application_no` IN ('LA202610210002','LA202610210003','LA202610210005','LA202610210006'));
+
 -- =============================================================
 -- 自检：
 --   SELECT u.username, a.application_no, a.status, a.start_time, a.end_time

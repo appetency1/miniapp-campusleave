@@ -98,8 +98,10 @@ Page({
       reviewMode: false
     })
 
+    if (this._submittingGps) return
     let latitude = null
     let longitude = null
+    let accuracy = 1
 
     if (this.data.mockIndex > 0) {
       // 模拟：用校园中心，校外则加偏移
@@ -119,6 +121,8 @@ Page({
         const pos = await this.getLocation()
         latitude = pos.latitude
         longitude = pos.longitude
+        // 真实精度（米）：以前写死 20，低精度定位也能过；后端 CHECKIN_MAX_ACCURACY_M 兜底
+        accuracy = Math.round(Number(pos.accuracy || pos.horizontalAccuracy || 20)) || 20
       } catch (e) {
         this.setData({
           state: 'error',
@@ -129,11 +133,12 @@ Page({
       }
     }
 
+    this._submittingGps = true
     try {
       const r = await post('/student/applications/' + this.data.appId + '/checkin/gps', {
         latitude,
         longitude,
-        accuracy: 20
+        accuracy
       })
       // 通过
       this.setData({
@@ -162,6 +167,8 @@ Page({
           desc: e.message || '请求失败，请稍后重试'
         })
       }
+    } finally {
+      this._submittingGps = false
     }
   },
 

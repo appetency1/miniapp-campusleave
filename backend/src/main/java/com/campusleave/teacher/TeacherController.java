@@ -150,6 +150,14 @@ public class TeacherController {
         return Result.ok();
     }
 
+    /** 撤销批准（#17 纠错）：未开始或开始 2 小时内，必填 reason */
+    @PostMapping("/applications/{id}/revoke")
+    public Result<Void> revoke(@PathVariable Long id, @RequestBody(required = false) Map<String, String> body) {
+        CurrentUser.requireRole("TEACHER");
+        command.revokeApprove(id, body == null ? null : body.get("reason"));
+        return Result.ok();
+    }
+
     @PostMapping("/applications/{id}/reject")
     public Result<Void> reject(@PathVariable Long id, @RequestBody(required = false) Map<String, String> body) {
         CurrentUser.requireRole("TEACHER");

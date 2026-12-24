@@ -117,11 +117,14 @@ Page({
     }).catch(() => {})
   },
 
-  /** 生成未来 30 天 + 24 小时 + 60 分钟（三列滚轮，精确到分钟） */
+  /**
+   * 生成日期列：过去 7 天 + 未来 29 天（三列滚轮，精确到分钟）。
+   * 过去 7 天用于「事后补假」：整段已结束的时段提交后由后端自动识别 is_retroactive。
+   */
   buildTimeColumns() {
     const dateCols = []
     const now = new Date()
-    for (let i = 0; i < 30; i++) {
+    for (let i = -7; i < 30; i++) {
       const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i)
       dateCols.push((d.getMonth() + 1) + '月' + d.getDate() + '日 ' + F.week(d))
     }
@@ -156,12 +159,12 @@ Page({
     this.applyTime('end', [this.indexOfDate(end), end.getHours(), end.getMinutes()])
   },
 
-  /** 某个日期相对今天的天数偏移（0 = 今天） */
+  /** 某个日期在日期列里的索引（列从今天往前 7 天开始，今天索引 = 7） */
   indexOfDate(date) {
     const now = new Date()
     const a = new Date(now.getFullYear(), now.getMonth(), now.getDate())
     const b = new Date(date.getFullYear(), date.getMonth(), date.getDate())
-    return Math.round((b.getTime() - a.getTime()) / 86400000)
+    return Math.round((b.getTime() - a.getTime()) / 86400000) + 7
   },
 
   /** 把 [日期索引, 时, 分] 写成可读文案 */
@@ -188,8 +191,9 @@ Page({
   /** 快捷项只挪日期，时分不动 */
   onQuickDay(e) {
     const i = Number(e.currentTarget.dataset.i)
-    this.applyTime('start', [i, this.data.startIdx[1], this.data.startIdx[2]])
-    this.applyTime('end', [i, this.data.endIdx[1], this.data.endIdx[2]])
+    // 快捷项 0=今天/1=明天/2=后天，日期列从 -7 天起，所以 +7
+    this.applyTime('start', [i + 7, this.data.startIdx[1], this.data.startIdx[2]])
+    this.applyTime('end', [i + 7, this.data.endIdx[1], this.data.endIdx[2]])
     this.setData({ dayOffset: i, 'err.time': '' })
   },
 
@@ -337,7 +341,7 @@ Page({
   toBackendTime(idx) {
     const now = new Date()
     // 用索引直接算日期，跨年/跨月由 Date 处理，不再靠正则解析中文文案
-    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + idx[0])
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + (idx[0] - 7))
     return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
       + ' ' + pad(idx[1]) + ':' + pad(idx[2]) + ':00'
   },
@@ -357,7 +361,10 @@ Page({
     if (!(end.getTime() > start.getTime())) {
       err.time = '结束时间必须晚于开始时间'
     } else if (start.getTime() < Date.now() - 60000) {
-      err.time = '开始时间不能早于当前时间'
+      // 过去时段：整段已结束 → 事后补假；还没结束的跨当前时段不允许
+      if (end.getTime() > Date.now()) {
+        err.time = '开始时间早于当前时间：只有整段已结束的时段可按事后补假提交'
+      }
     }
 
     // 离校必须选去向：省市必选，详细地址要写清

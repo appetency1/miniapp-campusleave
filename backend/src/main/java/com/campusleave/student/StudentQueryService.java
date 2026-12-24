@@ -234,7 +234,7 @@ public class StudentQueryService {
         m.put("applicationNo", a.getApplicationNo());
         m.put("leaveScene", a.getLeaveScene());
         m.put("leaveType", a.getLeaveType());
-        m.put("leaveTypeLabel", typeLabel(a.getLeaveType()));
+        m.put("leaveTypeLabel", typeOf(a));
         m.put("startTime", a.getStartTime().format(DT));
         m.put("endTime", a.getEndTime().format(DT));
         m.put("status", a.getStatus());
@@ -315,7 +315,7 @@ public class StudentQueryService {
 
     /** 列表展示用摘要：「校内 · 事假」 */
     private String summary(LeaveApplication a) {
-        return sceneLabel(a.getLeaveScene()) + " · " + typeLabel(a.getLeaveType());
+        return sceneLabel(a.getLeaveScene()) + " · " + typeOf(a);
     }
 
     public static String sceneLabel(String scene) {
@@ -324,6 +324,14 @@ public class StudentQueryService {
 
     public String typeLabel(String type) {
         return leaveTypeService.label(type);
+    }
+
+    /** 优先用提交时快照的类型名（类型改名历史不改写），老数据回退字典 */
+    private String typeOf(LeaveApplication a) {
+        if (a != null && a.getLeaveTypeName() != null && !a.getLeaveTypeName().isBlank()) {
+            return a.getLeaveTypeName();
+        }
+        return a == null ? "" : leaveTypeService.label(a.getLeaveType());
     }
 
     // ==================== 5.13 个人统计 ====================
@@ -373,6 +381,11 @@ public class StudentQueryService {
         m.put("approved", approved);
         m.put("completed", completed);
         m.put("currentOverdue", overdue);
+        // 统一口径（01 §32.1）：驳回率 = REJECTED / 总申请；逾期率 = 当前逾期 / 已通过（APPROVED+COMPLETED）
+        int rejected = (int) term.stream().filter(a -> "REJECTED".equals(a.getStatus())).count();
+        m.put("rejected", rejected);
+        m.put("rejectRate", total == 0 ? 0.0 : Math.round(rejected * 1000.0 / total) / 10.0);
+        m.put("overdueRate", approved == 0 ? 0.0 : Math.round(overdue * 1000.0 / approved) / 10.0);
         m.put("offCampusCount", offCount);
         m.put("onCampusCount", onCount);
         m.put("averageDays", Math.round(avgDays * 10) / 10.0);   // 保留 1 位小数
@@ -423,7 +436,7 @@ public class StudentQueryService {
                     m.put("applicationNo", a.getApplicationNo());
                     m.put("leaveScene", a.getLeaveScene());
                     m.put("leaveType", a.getLeaveType());
-                    m.put("leaveTypeLabel", typeLabel(a.getLeaveType()));
+                    m.put("leaveTypeLabel", typeOf(a));
                     m.put("summary", summary(a));
                     m.put("startTime", a.getStartTime().format(DT));
                     m.put("endTime", a.getEndTime().format(DT));
@@ -542,7 +555,7 @@ public class StudentQueryService {
         m.put("leaveScene", a.getLeaveScene());
         m.put("leaveSceneLabel", sceneLabel(a.getLeaveScene()));
         m.put("leaveType", a.getLeaveType());
-        m.put("leaveTypeLabel", typeLabel(a.getLeaveType()));
+        m.put("leaveTypeLabel", typeOf(a));
         m.put("startTime", a.getStartTime().format(DT));
         m.put("endTime", a.getEndTime().format(DT));
         m.put("reason", a.getReason());
@@ -554,6 +567,7 @@ public class StudentQueryService {
         m.put("overdue", es == EffectiveStatus.OVERDUE);
         m.put("actualEndTime", a.getActualEndTime() == null ? null : a.getActualEndTime().format(DT));
         m.put("cancelReason", a.getCancelReason());
+        m.put("retroactive", a.getIsRetroactive() != null && a.getIsRetroactive() == 1);
         m.put("approvedAt", a.getApprovedAt() == null ? null : a.getApprovedAt().format(DT));
         m.put("approvedBy", a.getApprovedByUserId() == null ? null : approvedByName(a.getApprovedByUserId()));
         m.put("approvalComment", latestLogComment(a.getId(), "APPROVE") != null

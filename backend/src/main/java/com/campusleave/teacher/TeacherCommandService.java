@@ -60,6 +60,30 @@ public class TeacherCommandService {
     public void approve(Long applicationId, String comment) {
         LeaveApplication app = mustProcessable(applicationId);
         LocalDateTime now = LocalDateTime.now();
+        boolean retroactive = app.getIsRetroactive() != null && app.getIsRetroactive() == 1;
+
+        if (retroactive) {
+            // #10 事后补假：批准即写成 COMPLETED（actual_end_time = 原定 end_time），
+            // 不走"已通过 → 待销假"，避免补假一批准就变成逾期记录。
+            int rows = applicationMapper.update(null,
+                    Wrappers.<LeaveApplication>lambdaUpdate()
+                            .set(LeaveApplication::getStatus, "COMPLETED")
+                            .set(LeaveApplication::getApprovedByUserId, CurrentUser.requireUserId())
+                            .set(LeaveApplication::getApprovedAt, now)
+                            .set(LeaveApplication::getActualEndTime, app.getEndTime())
+                            .set(LeaveApplication::getUpdatedAt, now)
+                            .eq(LeaveApplication::getId, applicationId)
+                            .eq(LeaveApplication::getStatus, "PENDING"));
+            if (rows != 1) {
+                throw new BizException(ErrorCode.STATUS_CONFLICT, "该申请已被处理，请刷新");
+            }
+            log(applicationId, null, "APPROVE", "PENDING", "COMPLETED",
+                    blankTo(comment, "同意（事后补假，批准即完成）"));
+            notificationService.notifyStudent(app.getStudentId(), "LEAVE_APPROVED", "事后补假已通过",
+                    TeacherQueryService.sceneLabel(app.getLeaveScene()) + " · " + typeName(app)
+                            + " 的事后补假已通过，本次请假直接记为已完成", applicationId);
+            return;
+        }
 
         int rows = applicationMapper.update(null,
                 Wrappers.<LeaveApplication>lambdaUpdate()
@@ -75,8 +99,7 @@ public class TeacherCommandService {
 
         log(applicationId, null, "APPROVE", "PENDING", "APPROVED", blankTo(comment, "同意"));
         notificationService.notifyStudent(app.getStudentId(), "LEAVE_APPROVED", "请假已通过",
-                TeacherQueryService.sceneLabel(app.getLeaveScene()) + " · "
-                        + leaveTypeService.label(app.getLeaveType())
+                TeacherQueryService.sceneLabel(app.getLeaveScene()) + " · " + typeName(app)
                         + " 的请假申请已通过审批", applicationId);
     }
 
@@ -116,34 +139,49 @@ public class TeacherCommandService {
      *
      * <p><b>为什么方法上不挂 @Transactional</b>：原实现整体一个事务，遇到
      * 「主申请已销假」时先 UPDATE 成 WITHDRAWN 再抛 BizException —— 异常把刚写的
-     * 状态一起回滚，续假永远停在 PENDING，教师反复点、待办一直挂着。
-     * 现在拆开：自动撤回的 UPDATE 走独立事务先提交，再抛提示异常；
-     * 正常批准（重叠复查 + 续假条件更新 + 主申请延长 + 日志 + 通知）整段放进
-     * transactionTemplate，仍然是一张事务，任一步失败全回滚。
+     * 状态一起回滚，续假永远停在 PENDING。现在整段放进 transactionTemplate：
+     * 锁序按约定先 leave_application、再 leave_extension；「自动撤回」作为正常结果提交，
+     * 返回后再由方法外层抛 40901 提示。
      */
     public void approveExtension(Long extensionId, String comment) {
-        LeaveExtension ext = extensionMapper.selectById(extensionId);
-        if (ext == null) throw new BizException(ErrorCode.NOT_FOUND, "续假申请不存在");
-        LeaveApplication app = applicationMapper.selectById(ext.getApplicationId());
-        if (app == null) throw new BizException(ErrorCode.NOT_FOUND, "原申请不存在");
-        scope.assertStudentInScope(app.getStudentId());
+        LeaveExtension probe = extensionMapper.selectById(extensionId);
+        if (probe == null) throw new BizException(ErrorCode.NOT_FOUND, "续假申请不存在");
+        Long appId = probe.getApplicationId();
 
-        if (!"PENDING".equals(ext.getStatus())) {
-            throw new BizException(ErrorCode.STATUS_CONFLICT, "该续假已被处理，请刷新");
-        }
-        if (!"APPROVED".equals(app.getStatus()) || app.getActualEndTime() != null) {
-            // 主申请已销假 → 续假自动作废，避免"假都销了还在批续假"
-            transactionTemplate.executeWithoutResult(s -> extensionMapper.update(null,
-                    Wrappers.<LeaveExtension>lambdaUpdate()
-                            .set(LeaveExtension::getStatus, "WITHDRAWN")
-                            .set(LeaveExtension::getWithdrawReason, "原申请已完成，续假自动撤回")
-                            .set(LeaveExtension::getWithdrawnAt, LocalDateTime.now())
+        String result = transactionTemplate.execute(s -> {
+            // 锁序：application -> extension（与审批/销假/续假所有写路径一致，防死锁）
+            LeaveApplication app = applicationMapper.selectOne(
+                    Wrappers.<LeaveApplication>lambdaQuery()
+                            .eq(LeaveApplication::getId, appId)
+                            .last("FOR UPDATE"));
+            LeaveExtension ext = extensionMapper.selectOne(
+                    Wrappers.<LeaveExtension>lambdaQuery()
                             .eq(LeaveExtension::getId, extensionId)
-                            .eq(LeaveExtension::getStatus, "PENDING")));
-            throw new BizException(ErrorCode.STATUS_CONFLICT, "原申请已完成，该续假已自动撤回");
-        }
+                            .last("FOR UPDATE"));
+            if (app == null) throw new BizException(ErrorCode.NOT_FOUND, "原申请不存在");
+            if (ext == null) throw new BizException(ErrorCode.NOT_FOUND, "续假申请不存在");
+            assertAppInScope(app);
 
-        transactionTemplate.executeWithoutResult(s -> {
+            if (!"PENDING".equals(ext.getStatus())) {
+                throw new BizException(ErrorCode.STATUS_CONFLICT, "该续假已被处理，请刷新");
+            }
+            if (!"APPROVED".equals(app.getStatus()) || app.getActualEndTime() != null) {
+                // 主申请已销假 → 续假自动作废，本次事务正常提交（外层再抛提示，不回滚它）
+                extensionMapper.update(null,
+                        Wrappers.<LeaveExtension>lambdaUpdate()
+                                .set(LeaveExtension::getStatus, "WITHDRAWN")
+                                .set(LeaveExtension::getWithdrawReason, "原申请已完成，续假自动撤回")
+                                .set(LeaveExtension::getWithdrawnAt, LocalDateTime.now())
+                                .eq(LeaveExtension::getId, extensionId)
+                                .eq(LeaveExtension::getStatus, "PENDING"));
+                return "withdrawn";
+            }
+            // 下界校验：续假后的结束时间必须晚于当前批准结束时间（审批期间主申请可能已变更）
+            if (ext.getRequestedEndTime() == null || !ext.getRequestedEndTime().isAfter(app.getEndTime())) {
+                throw new BizException(ErrorCode.TIME_INVALID,
+                        "续假后的结束时间必须晚于当前批准的结束时间，请驳回并让学生重新申请");
+            }
+
             // 复查延长后是否与该学生的其他有效申请重叠（03 §6.7 第 3 步）
             assertNoOverlap(app, ext.getRequestedEndTime());
 
@@ -170,41 +208,57 @@ public class TeacherCommandService {
                     blankTo(comment, "同意延长"));
             notificationService.notifyStudent(app.getStudentId(), "EXTENSION_APPROVED", "续假已通过",
                     "请假结束时间延长至 " + ext.getRequestedEndTime().format(DT), app.getId());
+            return "approved";
         });
+        if ("withdrawn".equals(result)) {
+            throw new BizException(ErrorCode.STATUS_CONFLICT, "原申请已完成，该续假已自动撤回");
+        }
     }
 
     // ==================== 6.8 续假驳回 ====================
 
-    @Transactional(rollbackFor = Exception.class)
+    /** 续假驳回：同样按 application → extension 锁序，避免与销假/批准并发互相等待。 */
     public void rejectExtension(Long extensionId, String reason) {
         if (reason == null || reason.isBlank()) {
             throw new BizException(ErrorCode.BAD_PARAM, "驳回理由必填");
         }
-        LeaveExtension ext = extensionMapper.selectById(extensionId);
-        if (ext == null) throw new BizException(ErrorCode.NOT_FOUND, "续假申请不存在");
-        LeaveApplication app = applicationMapper.selectById(ext.getApplicationId());
-        if (app == null) throw new BizException(ErrorCode.NOT_FOUND, "原申请不存在");
-        scope.assertStudentInScope(app.getStudentId());
+        LeaveExtension probe = extensionMapper.selectById(extensionId);
+        if (probe == null) throw new BizException(ErrorCode.NOT_FOUND, "续假申请不存在");
+        Long appId = probe.getApplicationId();
 
-        if (!"PENDING".equals(ext.getStatus())) {
-            throw new BizException(ErrorCode.STATUS_CONFLICT, "该续假已被处理，请刷新");
-        }
+        transactionTemplate.executeWithoutResult(s -> {
+            LeaveApplication app = applicationMapper.selectOne(
+                    Wrappers.<LeaveApplication>lambdaQuery()
+                            .eq(LeaveApplication::getId, appId)
+                            .last("FOR UPDATE"));
+            LeaveExtension ext = extensionMapper.selectOne(
+                    Wrappers.<LeaveExtension>lambdaQuery()
+                            .eq(LeaveExtension::getId, extensionId)
+                            .last("FOR UPDATE"));
+            if (app == null) throw new BizException(ErrorCode.NOT_FOUND, "原申请不存在");
+            if (ext == null) throw new BizException(ErrorCode.NOT_FOUND, "续假申请不存在");
+            assertAppInScope(app);
 
-        int rows = extensionMapper.update(null,
-                Wrappers.<LeaveExtension>lambdaUpdate()
-                        .set(LeaveExtension::getStatus, "REJECTED")
-                        .set(LeaveExtension::getReviewerId, CurrentUser.requireUserId())
-                        .set(LeaveExtension::getReviewedAt, LocalDateTime.now())
-                        .set(LeaveExtension::getReviewComment, reason.trim())
-                        .eq(LeaveExtension::getId, extensionId)
-                        .eq(LeaveExtension::getStatus, "PENDING"));
-        if (rows != 1) {
-            throw new BizException(ErrorCode.STATUS_CONFLICT, "该续假已被处理，请刷新");
-        }
+            if (!"PENDING".equals(ext.getStatus())) {
+                throw new BizException(ErrorCode.STATUS_CONFLICT, "该续假已被处理，请刷新");
+            }
 
-        log(app.getId(), extensionId, "EXTENSION_REJECT", "PENDING", "REJECTED", reason.trim());
-        notificationService.notifyStudent(app.getStudentId(), "EXTENSION_REJECTED", "续假被驳回",
-                "驳回理由：" + reason.trim(), app.getId());
+            int rows = extensionMapper.update(null,
+                    Wrappers.<LeaveExtension>lambdaUpdate()
+                            .set(LeaveExtension::getStatus, "REJECTED")
+                            .set(LeaveExtension::getReviewerId, CurrentUser.requireUserId())
+                            .set(LeaveExtension::getReviewedAt, LocalDateTime.now())
+                            .set(LeaveExtension::getReviewComment, reason.trim())
+                            .eq(LeaveExtension::getId, extensionId)
+                            .eq(LeaveExtension::getStatus, "PENDING"));
+            if (rows != 1) {
+                throw new BizException(ErrorCode.STATUS_CONFLICT, "该续假已被处理，请刷新");
+            }
+
+            log(app.getId(), extensionId, "EXTENSION_REJECT", "PENDING", "REJECTED", reason.trim());
+            notificationService.notifyStudent(app.getStudentId(), "EXTENSION_REJECTED", "续假被驳回",
+                    "驳回理由：" + reason.trim(), app.getId());
+        });
     }
 
     // ==================== 6.11 核验通过 / 驳回 ====================
@@ -232,7 +286,7 @@ public class TeacherCommandService {
 
         LeaveApplication app = applicationMapper.selectById(logRow.getApplicationId());
         if (app == null) throw new BizException(ErrorCode.NOT_FOUND, "申请不存在");
-        scope.assertStudentInScope(app.getStudentId());
+        assertAppInScope(app);
 
         if (!"PENDING_REVIEW".equals(logRow.getReviewStatus())) {
             throw new BizException(ErrorCode.CHECKIN_NOT_PROCESSABLE,
@@ -247,7 +301,25 @@ public class TeacherCommandService {
         }
         boolean approve = "APPROVE".equalsIgnoreCase(action);
 
-        Boolean done = transactionTemplate.execute(s -> doReviewCheckin(logRow, app, approve, comment));
+        Boolean done = transactionTemplate.execute(s -> {
+            // 锁序：先 application 再 checkin_log（与销假完成一致，避免与自助销假互锁）
+            LeaveApplication lockedApp = applicationMapper.selectOne(
+                    Wrappers.<LeaveApplication>lambdaQuery()
+                            .eq(LeaveApplication::getId, logRow.getApplicationId())
+                            .last("FOR UPDATE"));
+            if (lockedApp == null) throw new BizException(ErrorCode.NOT_FOUND, "申请不存在");
+            assertAppInScope(lockedApp);
+            LeaveCheckinLog lockedLog = checkinLogMapper.selectOne(
+                    Wrappers.<LeaveCheckinLog>lambdaQuery()
+                            .eq(LeaveCheckinLog::getId, checkinId)
+                            .last("FOR UPDATE"));
+            if (lockedLog == null) throw new BizException(ErrorCode.NOT_FOUND, "核验记录不存在");
+            if (!"PENDING_REVIEW".equals(lockedLog.getReviewStatus())) {
+                throw new BizException(ErrorCode.CHECKIN_NOT_PROCESSABLE,
+                        "该记录已处理（" + lockedLog.getReviewStatus() + "），不能重复核验");
+            }
+            return doReviewCheckin(lockedLog, lockedApp, approve, comment);
+        });
         if (!Boolean.TRUE.equals(done)) {
             throw new BizException(ErrorCode.CHECKIN_NOT_PROCESSABLE,
                     "该申请已完成销假，本条核验记录已作废");
@@ -354,11 +426,92 @@ public class TeacherCommandService {
 
     // ==================== 内部工具 ====================
 
+    /** 请假类型名称：优先用提交时快照（类型改名不改写历史），老数据回退字典 */
+    private String typeName(LeaveApplication app) {
+        if (app.getLeaveTypeName() != null && !app.getLeaveTypeName().isBlank()) {
+            return app.getLeaveTypeName();
+        }
+        return leaveTypeService.label(app.getLeaveType());
+    }
+
+    /**
+     * #17 数据范围：申请快照里的审批辅导员是当前教师时放行（学生转班后旧申请仍归原辅导员），
+     * 否则回退到当前班级范围校验。
+     */
+    private void assertAppInScope(LeaveApplication app) {
+        Long me = CurrentUser.requireUserId();
+        if (app != null && app.getApproverTeacherId() != null && app.getApproverTeacherId().equals(me)) {
+            return;
+        }
+        scope.assertStudentInScope(app == null ? null : app.getStudentId());
+    }
+
+    /**
+     * 撤销批准（#17 误批纠错）：仅「待开始」或「开始后 2 小时内」的已批准申请可撤销；
+     * 状态退回 PENDING 并通知学生，其待审续假一并撤回。
+     */
+    public void revokeApprove(Long applicationId, String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new BizException(ErrorCode.BAD_PARAM, "撤销理由必填");
+        }
+        transactionTemplate.executeWithoutResult(s -> {
+            LeaveApplication app = applicationMapper.selectOne(
+                    Wrappers.<LeaveApplication>lambdaQuery()
+                            .eq(LeaveApplication::getId, applicationId)
+                            .last("FOR UPDATE"));
+            if (app == null) throw new BizException(ErrorCode.NOT_FOUND, "申请不存在");
+            assertAppInScope(app);
+            if (!"APPROVED".equals(app.getStatus()) || app.getActualEndTime() != null) {
+                throw new BizException(ErrorCode.ACTION_NOT_ALLOWED, "只有已批准且尚未销假的申请可以撤销批准");
+            }
+            LocalDateTime now = LocalDateTime.now();
+            EffectiveStatus es = EffectiveStatus.of(app, now);
+            boolean allowed = es == EffectiveStatus.WAITING_START
+                    || (es == EffectiveStatus.IN_PROGRESS && !now.isAfter(app.getStartTime().plusHours(2)));
+            if (!allowed) {
+                throw new BizException(ErrorCode.ACTION_NOT_ALLOWED,
+                        "只有未开始或开始 2 小时内的已批准申请可以撤销批准");
+            }
+            int rows = applicationMapper.update(null,
+                    Wrappers.<LeaveApplication>lambdaUpdate()
+                            .set(LeaveApplication::getStatus, "PENDING")
+                            .set(LeaveApplication::getApprovedByUserId, null)
+                            .set(LeaveApplication::getApprovedAt, null)
+                            .set(LeaveApplication::getUpdatedAt, now)
+                            .eq(LeaveApplication::getId, applicationId)
+                            .eq(LeaveApplication::getStatus, "APPROVED")
+                            .isNull(LeaveApplication::getActualEndTime));
+            if (rows != 1) {
+                throw new BizException(ErrorCode.STATUS_CONFLICT, "该申请状态已变化，请刷新");
+            }
+            List<LeaveExtension> exts = extensionMapper.selectList(
+                    Wrappers.<LeaveExtension>lambdaQuery()
+                            .eq(LeaveExtension::getApplicationId, applicationId)
+                            .eq(LeaveExtension::getStatus, "PENDING"));
+            for (LeaveExtension e : exts) {
+                extensionMapper.update(null,
+                        Wrappers.<LeaveExtension>lambdaUpdate()
+                                .set(LeaveExtension::getStatus, "WITHDRAWN")
+                                .set(LeaveExtension::getWithdrawReason, "原申请批准已撤销，续假自动撤回")
+                                .set(LeaveExtension::getWithdrawnAt, now)
+                                .eq(LeaveExtension::getId, e.getId())
+                                .eq(LeaveExtension::getStatus, "PENDING"));
+                log(applicationId, e.getId(), "AUTO_WITHDRAW_EXTENSION", "PENDING", "WITHDRAWN",
+                        "原申请批准已撤销，续假自动撤回");
+            }
+            log(applicationId, null, "REVOKE_APPROVE", "APPROVED", "PENDING", reason.trim());
+            notificationService.notifyStudent(app.getStudentId(), "LEAVE_REVOKED", "请假批准已撤销",
+                    "辅导员撤销了批准，申请退回待审批。原因：" + reason.trim(), applicationId);
+        });
+    }
+
+
+
     /** 取申请 + 校验范围 + 校验仍可审批 */
     private LeaveApplication mustProcessable(Long applicationId) {
         LeaveApplication app = applicationMapper.selectById(applicationId);
         if (app == null) throw new BizException(ErrorCode.NOT_FOUND, "申请不存在");
-        scope.assertStudentInScope(app.getStudentId());
+        assertAppInScope(app);
         if (!"PENDING".equals(app.getStatus())) {
             throw new BizException(ErrorCode.ACTION_NOT_ALLOWED, "只有待审批的申请可以审批");
         }

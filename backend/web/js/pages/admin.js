@@ -79,9 +79,13 @@
     ]));
 
     var d = ui.drawer(form);
+    var busy = false;
     cancel.addEventListener('click', d.close);
     form.addEventListener('submit', function (e) {
       e.preventDefault();
+      // 回车可能连续触发 submit：busy 兜底，按钮 disabled 在部分浏览器拦不住隐式提交
+      if (busy) return;
+      busy = true;
       var values = {};
       fields.forEach(function (f) { values[f.key] = (inputs[f.key].value || '').trim(); });
       submit.disabled = true;
@@ -89,6 +93,7 @@
       Promise.resolve(onSubmit(values)).then(function () {
         d.close();
       }).catch(function (ex) {
+        busy = false;
         submit.disabled = false;
         submit.textContent = submitText;
         err.textContent = (ex && ex.message) || '操作失败';
@@ -100,13 +105,18 @@
        这一个调用点修了，其他抽屉仍然没有焦点。 */
   }
 
-  /** 写操作统一出口：成功后刷新 STORE 并重绘当前页 */
+  /** 写操作统一出口：成功后刷新 STORE 并重绘当前页。
+      写已经成功但刷新失败时，不能把整个操作报成「操作失败」导致用户重复提交。 */
   function act(promise, okText) {
     return promise.then(function () {
-      return api.refresh();
-    }).then(function () {
-      if (okText) toast(okText);
-      ADMIN.shell.rerender();
+      return api.refresh().then(function () {
+        if (okText) toast(okText);
+      }, function (e) {
+        console.warn('[admin] 刷新失败（写操作已成功）', e);
+        toast((okText ? okText + '成功' : '操作成功') + '，但数据刷新失败，请刷新页面');
+      }).then(function () {
+        ADMIN.shell.rerender();
+      });
     });
   }
 
@@ -528,10 +538,12 @@
       el('div', { class: 'drawer-title', text: r.studentName + ' · ' + r.type + ' · ' + r.scene }),
       el('div', { class: 'app-detail-sub' }, [
         el('span', { class: 'mono', text: r.applicationNo || '' }),
-        el('span', { class: 'pill ' + appPill(r), text: appPillText(r) })
-      ])
+        el('span', { class: 'pill ' + appPill(r), text: appPillText(r) }),
+        r.unassigned && r.status === 'PENDING'
+          ? el('span', { class: 'pill pill--amber', text: '待办池 · 无辅导员' }) : null
+      ].filter(Boolean))
     ]);
-    ui.drawer(inner);
+    var dr = ui.drawer(inner);
     var rows = [
       ['学生', r.studentName + '（' + (r.studentNo || '—') + '）'],
       ['班级', r.className || '—'],
@@ -556,6 +568,48 @@
       ]));
     });
     inner.appendChild(list);
+
+    // 管理员纠错入口（V1.9）：代批 / 驳回 / 重开 / 强制关闭
+    var ops = el('div', { class: 'drawer-actions' });
+    var done = function (p, okText) {
+      return act(p, okText).then(function () { dr.close(); });
+    };
+    if (r.status === 'PENDING') {
+      ops.appendChild(el('button', {
+        class: 'btn btn--secondary', attrs: { type: 'button' }, text: '驳回',
+        onClick: function () {
+          var reason = window.prompt('驳回理由（必填）');
+          if (!reason || !reason.trim()) return;
+          done(api.post('/admin/applications/' + r.id + '/reject', { reason: reason }), '已驳回');
+        }
+      }));
+      ops.appendChild(el('button', {
+        class: 'btn btn--primary', attrs: { type: 'button' }, text: '管理员通过',
+        onClick: function () {
+          if (!window.confirm('确认通过该申请？')) return;
+          done(api.post('/admin/applications/' + r.id + '/approve', { comment: '管理员代批' }), '已通过');
+        }
+      }));
+    } else if (['REJECTED', 'WITHDRAWN', 'CANCELLED'].indexOf(r.status) >= 0) {
+      ops.appendChild(el('button', {
+        class: 'btn btn--secondary', attrs: { type: 'button' }, text: '重开申请',
+        onClick: function () {
+          var reason = window.prompt('重开原因（必填）');
+          if (!reason || !reason.trim()) return;
+          done(api.post('/admin/applications/' + r.id + '/reopen', { reason: reason }), '已重开');
+        }
+      }));
+    } else if (r.status === 'APPROVED') {
+      ops.appendChild(el('button', {
+        class: 'btn btn--secondary', attrs: { type: 'button' }, text: '强制关闭',
+        onClick: function () {
+          var reason = window.prompt('关闭原因（必填）');
+          if (!reason || !reason.trim()) return;
+          done(api.post('/admin/applications/' + r.id + '/close', { reason: reason }), '已关闭');
+        }
+      }));
+    }
+    if (ops.children.length) inner.appendChild(ops);
   }
 
   ADMIN.pages.adminApps = function (page) {
@@ -563,7 +617,8 @@
 
     var mode = appsMode();
     var meta = APPS_META[mode];
-    var state = { kw: '', status: '' };
+    var PAGE_SIZE = 50;
+    var state = { kw: '', status: '', page: 1, total: 0, pool: false };
 
     page.appendChild(ui.pageHead({
       title: meta.title,
@@ -574,6 +629,18 @@
     page.appendChild(statBox);
 
     var bar = el('div', { class: 'tbl-toolbar' });
+    if (mode === 'pending') {
+      // 管理员待办池：无辅导员（或原辅导员停用）的待审批申请
+      bar.appendChild(el('button', {
+        class: 'btn btn--secondary btn--sm', attrs: { type: 'button' }, text: '只看待办池（无辅导员）',
+        onClick: function (e) {
+          state.pool = !state.pool;
+          state.page = 1;
+          e.currentTarget.textContent = state.pool ? '看待审批全部' : '只看待办池（无辅导员）';
+          load();
+        }
+      }));
+    }
     if (mode === 'records') {
       var seg = el('div', { class: 'seg' });
       [
@@ -590,6 +657,7 @@
           text: f.label,
           onClick: function () {
             state.status = f.key;
+            state.page = 1;
             Array.prototype.forEach.call(seg.children, function (n) {
               n.classList.toggle('is-on', n.dataset.key === f.key);
             });
@@ -604,6 +672,7 @@
       attrs: { type: 'search', placeholder: '搜索姓名 / 学号 / 班级', autocomplete: 'off' },
       onInput: function (e) {
         state.kw = e.target.value.trim();
+        state.page = 1;
         clearTimeout(bar._t);
         bar._t = setTimeout(load, 260);
       }
@@ -612,76 +681,100 @@
 
     var box = el('div', { class: 'tbl-wrap' });
     page.appendChild(box);
+    var pager = el('div', { class: 'page-meta', style: { padding: '10px 0', display: 'flex', gap: '12px', alignItems: 'center' } });
+    page.appendChild(pager);
     box.appendChild(ui.empty({ title: '加载中…', note: '' }));
 
     function load() {
-      var qs = ['size=200'];
+      // 状态筛选走后端 status 参数；以前是取前 100 条在前端再 filter —— 前 100 里没有就假空
+      var qs = ['size=' + PAGE_SIZE, 'page=' + state.page];
       if (meta.scope) qs.push('scope=' + meta.scope);
       if (meta.review) qs.push('review=' + meta.review);
+      if (state.status) qs.push('status=' + state.status);
+      if (state.pool) qs.push('pool=true');
       if (state.kw) qs.push('keyword=' + encodeURIComponent(state.kw));
 
       api.get('/admin/applications?' + qs.join('&')).then(function (res) {
         var list = (res && res.list) || [];
-        if (state.status) {
-          list = list.filter(function (r) { return r.status === state.status; });
-        }
+        state.total = (res && res.total) || 0;
+        var totalPages = Math.max(1, Math.ceil(state.total / PAGE_SIZE));
 
         statBox.innerHTML = '';
         statBox.appendChild(statStrip([
-          { label: '当前列表', value: list.length },
-          { label: '待审批', value: list.filter(function (r) { return r.status === 'PENDING'; }).length },
-          { label: '请假中', value: list.filter(function (r) { return r.effective === 'IN_PROGRESS'; }).length },
-          { label: '待核验', value: list.filter(function (r) { return r.needReview; }).length, warn: list.some(function (r) { return r.needReview; }) }
+          { label: '匹配总数', value: state.total },
+          { label: '本页待审批', value: list.filter(function (r) { return r.status === 'PENDING'; }).length },
+          { label: '本页请假中', value: list.filter(function (r) { return r.effective === 'IN_PROGRESS'; }).length },
+          { label: '本页待核验', value: list.filter(function (r) { return r.needReview; }).length, warn: list.some(function (r) { return r.needReview; }) }
         ]));
 
         box.innerHTML = '';
+        pager.innerHTML = '';
         if (!list.length) {
           box.appendChild(ui.empty({
             art: 'assets/asset-stationery.png',
             title: mode === 'review' ? '没有待核验的申请。' : '没有匹配的申请。',
             note: mode === 'review' ? '学生位置校验失败后才会进入这里。' : '换个关键词或筛选条件试试。'
           }));
-          return;
+        } else {
+          box.appendChild(ui.table({
+            rowKey: 'id',
+            cols: [
+              {
+                label: '学生', width: 172, render: function (r) {
+                  return el('span', { class: 'cell-2' }, [
+                    el('span', { text: r.studentName }),
+                    el('span', { class: 'cell-sub', text: r.className || '—' })
+                  ]);
+                }
+              },
+              { label: '类型 · 场景', width: 118, render: function (r) { return r.type + ' · ' + r.scene; } },
+              {
+                label: '请假区间', render: function (r) {
+                  return el('span', { class: 'wb-time', text: adminRange(r.start, r.end) });
+                }
+              },
+              {
+                label: '提交', width: 116, render: function (r) {
+                  return el('span', { class: 'wb-time', text: String(r.submittedAt || '').slice(5, 16) });
+                }
+              },
+              {
+                label: '状态', width: 92, render: function (r) {
+                  return el('span', { class: 'pill ' + appPill(r), text: appPillText(r) });
+                }
+              },
+              {
+                label: '操作', width: 76, align: 'right', render: function (r) {
+                  return el('button', {
+                    class: 'link-btn', attrs: { type: 'button' }, text: '查看',
+                    onClick: function (e) { e.stopPropagation(); openAppDetail(r); }
+                  });
+                }
+              }
+            ],
+            rows: list
+          }));
         }
 
-        box.appendChild(ui.table({
-          rowKey: 'id',
-          cols: [
-            {
-              label: '学生', width: 172, render: function (r) {
-                return el('span', { class: 'cell-2' }, [
-                  el('span', { text: r.studentName }),
-                  el('span', { class: 'cell-sub', text: r.className || '—' })
-                ]);
-              }
-            },
-            { label: '类型 · 场景', width: 118, render: function (r) { return r.type + ' · ' + r.scene; } },
-            {
-              label: '请假区间', render: function (r) {
-                return el('span', { class: 'wb-time', text: adminRange(r.start, r.end) });
-              }
-            },
-            {
-              label: '提交', width: 116, render: function (r) {
-                return el('span', { class: 'wb-time', text: String(r.submittedAt || '').slice(5, 16) });
-              }
-            },
-            {
-              label: '状态', width: 92, render: function (r) {
-                return el('span', { class: 'pill ' + appPill(r), text: appPillText(r) });
-              }
-            },
-            {
-              label: '操作', width: 76, align: 'right', render: function (r) {
-                return el('button', {
-                  class: 'link-btn', attrs: { type: 'button' }, text: '查看',
-                  onClick: function (e) { e.stopPropagation(); openAppDetail(r); }
-                });
-              }
-            }
-          ],
-          rows: list
-        }));
+        // 真分页：后端 total 驱动，不再"只显示前 N 条还说是全部"
+        if (state.total > 0) {
+          pager.appendChild(el('span', {
+            text: '第 ' + state.page + ' / ' + totalPages + ' 页 · 共 ' + state.total + ' 条'
+          }));
+          if (state.page > 1) {
+            pager.appendChild(el('button', {
+              class: 'link-btn', attrs: { type: 'button' }, text: '上一页',
+              onClick: function () { state.page -= 1; load(); }
+            }));
+          }
+          if (state.page < totalPages) {
+            pager.appendChild(el('button', {
+              class: 'link-btn', attrs: { type: 'button' }, text: '下一页',
+              onClick: function () { state.page += 1; load(); }
+            }));
+          }
+          if (state.page > totalPages) { state.page = totalPages; load(); }
+        }
       }).catch(function (e) {
         box.innerHTML = '';
         box.appendChild(ui.empty({ title: '加载失败', note: e.message || '' }));

@@ -1,11 +1,14 @@
 package com.campusleave.storage;
 
 import com.campusleave.common.Result;
+import com.campusleave.domain.entity.UploadedFile;
+import com.campusleave.domain.mapper.UploadedFileMapper;
 import com.campusleave.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -21,12 +24,21 @@ import java.util.Map;
 public class FileController {
 
     private final FileStorageService storageService;
+    /** 上传登记（V1.8）：提交材料/佐证时要校验文件归属 */
+    private final UploadedFileMapper uploadedFileMapper;
 
     @PostMapping
     public Result<Map<String, Object>> upload(@RequestParam("file") MultipartFile file,
                                               @RequestParam(required = false) String bizType) {
-        CurrentUser.require();   // 只要登录即可
+        Long uid = CurrentUser.requireUserId();   // 只要登录即可
         String url = storageService.store(file);
+
+        // 登记归属：提交申请材料 / 人工核验佐证时必须是本人上传的 URL（V1.8）
+        UploadedFile rec = new UploadedFile();
+        rec.setUserId(uid);
+        rec.setFileUrl(url);
+        rec.setCreatedAt(LocalDateTime.now());
+        uploadedFileMapper.insert(rec);
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("fileName", file.getOriginalFilename());

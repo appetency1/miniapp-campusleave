@@ -65,9 +65,10 @@ design/ docs/ outputs/ reviews/ archive/
 - **后端**：双击 `start-backend.cmd`（或 `cd backend && mvn -o spring-boot:run`）。控制台出现 `Started CampusLeaveApplication` 即成功。**8080 同时只能一个进程**，报端口占用先关旧窗口，别开第二个。
 - **Web 后台**：<http://localhost:8080/admin/>（与 API 同域，免 CORS）。演示账号：教师 `T2023001/123456`、管理员 `admin/123456`（账号以 `V1.1__seed_demo.sql` 为准）。
 - **改 `backend/web/` 后必须重建**：`mvn compile`（或 `cp -r backend/web/. backend/target/classes/static/admin/`——注意 `/.`，否则会把 web 目录本身嵌进去），否则浏览器拿旧副本。
-- **数据库**（全新装库按此顺序，**reseed 必须最后**）：`V1.0__schema.sql` → `V1.0__seed.sql` → `V1.1__seed_demo.sql` → `V1.3__wx_binding.sql` → `V1.4__leave_type.sql` → `V1.5__idempotency.sql` → `V1.5__notification_deleted.sql`（一次性 ALTER，只跑一次）→ `V1.6__checkin_evidence.sql` → `V1.7__token_version.sql`（后两者也是一次性 ALTER）→ `V1.2__reseed_demo.sql`；`V1.2` 依赖 `idempotency_record`（开头有存在性检查，缺表直接报错不删数据）。`application-dev.yml` 连接信息改本机（该文件被 `.gitignore` 排除，**绝不入库**）。
+- **数据库**（全新装库按此顺序，**reseed 必须最后**）：`V1.0__schema.sql` → `V1.0__seed.sql` → `V1.1__seed_demo.sql` → `V1.3__wx_binding.sql` → `V1.4__leave_type.sql` → `V1.5__idempotency.sql` → `V1.5__notification_deleted.sql`（一次性 ALTER，只跑一次）→ `V1.6__checkin_evidence.sql` → `V1.7__token_version.sql`（一次性 ALTER）→ `V1.8__hardening.sql` → `V1.9__logic_closure.sql`（一次性）→ `V1.2__reseed_demo.sql`；`V1.2` 依赖 `idempotency_record`（开头有存在性检查，缺表直接报错不删数据）。`application-dev.yml` 连接信息改本机（该文件被 `.gitignore` 排除，**绝不入库**）。
 - **小程序**：微信开发者工具打开项目根目录；`miniprogram/utils/config.js` 的 IP 改局域网地址，真机调试；不勾「不校验合法域名」就连不上本地后端。
 - **API 探测必须带 `--noproxy '*'`**（本机代理会 502）。
+- **MOCK_LOCATION 口径**：`V1.0__seed.sql` 默认 `false`；演示时在管理端「系统设置」显式开启（生产必须关闭）。本地演示库当前为 `true` 时注意答辩口径「演示开关」。
 - **微信登录（M6）**：真实环境需环境变量 `WECHAT_APPID` / `WECHAT_SECRET`（**绝不入库**，仓库公开）。
   本地开发默认走 mock：`application-dev.yml` 里 `campus-leave.wechat.mock-openid: mock_local`，
   openid 固定为 `mock_local:<mockKey>`，不用连微信服务器。真机调试前删掉该行、配真实值，
@@ -124,7 +125,7 @@ design/ docs/ outputs/ reviews/ archive/
 
 ## 10. 测试与回归
 
-- 改后端接口 / 字段后必跑：`scripts/e2e_probe.py`（主链路 20 项）、`scripts/e2e_deep.py`（销假/核验/续假 28 项）、`scripts/web_probe.py`（后台 22 项）、`scripts/wx_probe.py`（微信登录 27 项）、`scripts/leave_type_probe.py`（请假类型 31 项，结尾自带 reseed）、`scripts/idempotency_probe.py`（幂等键 11 项，结尾自带 reseed）、`scripts/bugfix_probe.py`（事务回滚/核验门禁/绑定语义/改派/申诉/校内上限/逾期禁新假/退出失效 31 项，含直连 MySQL 造态）；全绿后再跑 `scripts/reseed_demo.py` 恢复演示数据。
+- 改后端接口 / 字段后必跑：`scripts/e2e_probe.py`（主链路 20 项）、`scripts/e2e_deep.py`（销假/核验/续假 28 项）、`scripts/web_probe.py`（后台 22 项）、`scripts/wx_probe.py`（微信登录 27 项）、`scripts/leave_type_probe.py`（请假类型 31 项，结尾自带 reseed）、`scripts/idempotency_probe.py`（幂等键 11 项，结尾自带 reseed）、`scripts/bugfix_probe.py`（事务回滚/核验门禁/绑定语义/改派/申诉/校内上限/逾期禁新假/退出失效/补假/长假/超时关闭/撤销纠错/待办池/材料归属/精度 54 项，含直连 MySQL 造态与 15s 调度等待）；全绿后再跑 `scripts/reseed_demo.py` 恢复演示数据。
 - `wx_probe.py` 依赖后端 dev mock；它自己会清理 `mock_local:probe*` 的绑定与申诉，跑完不需要额外重置。
 - 探针 FAIL 先确认断言（字段名/路径）是否过时，再判代码。已知断言坑：教师详情用 `id`/`effective`，逾期接口 `/teacher/applications/overdue`。
 - 交付前自查：`mvn -q -DskipTests package` 通过 + 探针全绿 + 后端日志无异常堆栈。

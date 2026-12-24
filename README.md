@@ -11,7 +11,7 @@
 | 业务规则 / 数据库 / 接口契约 | **已冻结**（01 / 02 / 03） |
 | 学生端 UI 定稿 | **已完成**（`formal-v2/`，7 屏 + 首页五态，可点击） |
 | 学生端小程序 | **M2 + M3 完成**（`miniprogram/`，申请 → 审批 → 销假闭环） |
-| 后端 | **M1–M6 完成**（学生 19 + 教师 21 + 管理 26 + 认证/公共/文件 10，共 76 个端点） |
+| 后端 | **M1–M6 完成**（学生 19 + 教师 22 + 管理 31 + 认证/公共/文件 10，共 82 个端点） |
 | 教师端（Web 后台） | **M4 完成**（`backend/web/`） |
 | 管理端（Web 后台） | **M5 完成**（菜单 12 项：概览 / 请假申请 / 请假记录 / 异常核验 / 学生 / 教师 / 班级 / 微信申诉 / 账号 / 请假类型 / 请假规则 / 系统设置，`backend/web/js/pages/admin.js`） |
 
@@ -74,7 +74,7 @@ set CAMPUS_JWT_SECRET=至少32字节的随机字符串_请自己换成别的_xxx
 MySQL 8.0.16+，按这个顺序执行（反了会报外键错）：
 
 ```text
-sql/V1.0__schema.sql              建表（13 张）
+sql/V1.0__schema.sql              建表（12 张）
 sql/V1.0__seed.sql                系统配置（5 项，含 MOCK_LOCATION，默认 false）
 sql/V1.1__seed_demo.sql           演示账号（1 管理员 / 2 教师 / 3 学生）+ 班级 + 绑定
 sql/V1.3__wx_binding.sql          微信绑定 / 解绑申诉表
@@ -83,10 +83,12 @@ sql/V1.5__idempotency.sql         幂等请求记录表（reseed 依赖，必须
 sql/V1.5__notification_deleted.sql 消息软删除列（一次性 ALTER，只跑一次）
 sql/V1.6__checkin_evidence.sql    人工核验佐证列 evidence_url（一次性 ALTER）
 sql/V1.7__token_version.sql       user.token_version 令牌版本列（一次性 ALTER）
+sql/V1.8__hardening.sql           上传归属表 / 按日编号序列 / 幂等请求指纹 + 历史回填
+sql/V1.9__logic_closure.sql       补假 / 快照 / 管理员纠错列 + 日志动作约束扩充
 sql/V1.2__reseed_demo.sql         把演示学生的申请重置为固定状态（**必须最后跑**）
 ```
 
-前 9 个建表/配置脚本是空库初始化；`V1.2__reseed_demo.sql` 是演示重置，
+前 11 个建表/配置脚本是空库初始化；`V1.2__reseed_demo.sql` 是演示重置，
 脚本开头会检查 `idempotency_record` 是否存在，缺表直接中止，不会先删数据。
 
 想造"看起来有数据量"的背景数据，再跑 `python scripts/seed_bulk.py`
@@ -120,8 +122,8 @@ CampusLeave/
 │  ├─ src/main/java/com/campusleave/
 │  │  ├─ auth/                    登录 + JWT
 │  │  ├─ student/                 学生端（19 个端点：查询 + 写操作 + 有效状态计算）
-│  │  ├─ teacher/                 教师端（21 个端点，含 /profile、/badges、/notifications）
-│  │  ├─ admin/                   管理端（26 个端点，含 /overview、/applications、请假类型、微信申诉）
+│  │  ├─ teacher/                 教师端（22 个端点，含 /profile、/badges、/notifications、撤销批准）
+│  │  ├─ admin/                   管理端（31 个端点，含 /overview、/applications、代批纠错、请假类型、微信申诉）
 │  │  ├─ domain/                  实体 / Mapper / 枚举
 │  │  ├─ security/                UserContext / JWT 过滤器
 │  │  ├─ storage/                 本地上传
@@ -138,7 +140,7 @@ CampusLeave/
 │  └─ utils/                      request / auth / format / config / server
 │
 ├─ sql/
-│  ├─ V1.0__schema.sql            建表脚本（13 张）
+│  ├─ V1.0__schema.sql            建表脚本（12 张）
 │  ├─ V1.0__seed.sql              系统配置种子
 │  ├─ V1.1__seed_demo.sql         演示账号 + 申请（密码 123456）
 │  ├─ V1.3__wx_binding.sql        微信绑定 / 申诉
@@ -147,6 +149,8 @@ CampusLeave/
 │  ├─ V1.5__notification_deleted.sql 消息软删除
 │  ├─ V1.6__checkin_evidence.sql  核验佐证列
 │  ├─ V1.7__token_version.sql     令牌版本列
+│  ├─ V1.8__hardening.sql         上传归属/编号序列/幂等指纹
+│  ├─ V1.9__logic_closure.sql     补假/快照/纠错列
 │  └─ V1.2__reseed_demo.sql       答辩前重置演示数据（最后跑）
 │
 ├─ scripts/                       开发期工具（非运行时依赖）

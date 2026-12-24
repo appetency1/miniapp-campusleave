@@ -176,6 +176,10 @@ if pid:
         time.sleep(1)
 
     st, b = call("POST", "/student/applications/%s/checkin/gps" % pid,
+                 {"latitude": 30.02, "longitude": 120.02, "accuracy": 200}, stu)
+    check("定位精度不足被拒（40001）", b.get("code") == 40001, "code=%s msg=%s" % (b.get("code"), b.get("message")))
+
+    st, b = call("POST", "/student/applications/%s/checkin/gps" % pid,
                  {"latitude": 30.02, "longitude": 120.02, "accuracy": 20}, stu)
     check("校外定位被拒", b.get("code") == 42202, "code=%s" % b.get("code"))
 
@@ -184,6 +188,14 @@ if pid:
     check("拒绝外链 evidenceUrl", b.get("code") != 0, "code=%s msg=%s" % (b.get("code"), b.get("message")))
 
     ev = "/files/2026/12/probe-evidence.jpg"
+    # 模拟本人已通过上传接口登记过该文件（V1.8 归属校验）
+    sql("INSERT IGNORE INTO uploaded_file (user_id, file_url, created_at) "
+        "SELECT sp.user_id, '%s', NOW() FROM student_profile sp JOIN `user` u ON u.id=sp.user_id "
+        "WHERE u.username='2023001001'" % ev)
+    st, b = call("POST", "/student/applications/%s/checkin/manual-review" % pid,
+                 {"reason": "用未登记的文件", "evidenceUrl": "/files/2026/12/abcdef0123456789abcdef0123456789.jpg"}, stu)
+    check("未登记归属的佐证被拒（40001）", b.get("code") == 40001, "code=%s msg=%s" % (b.get("code"), b.get("message")))
+
     t_req = datetime.now()
     st, b = call("POST", "/student/applications/%s/checkin/manual-review" % pid,
                  {"reason": "已到校门口递了材料", "evidenceUrl": ev}, stu)
@@ -354,6 +366,150 @@ t_new = login("2023001001")
 st, b = call("GET", "/student/applications?filter=all", None, t_new)
 check("重新登录后新 token 可用", b.get("code") == 0 and st == 200,
       "HTTP=%s code=%s" % (st, b.get("code")))
+stu = t_new   # 后续小节继续用李同学的新 token（旧 token 已按 V1.7 作废）
+
+# ---------------------------------------------------------------
+# 10. 事后补假（#10）：过去时段提交 → 标记 is_retroactive → 批准即 COMPLETED
+# ---------------------------------------------------------------
+print("\n--- 10. 事后补假 ---")
+y = datetime.now() - timedelta(days=2)
+p_ret = {
+    "leaveScene": "ON_CAMPUS", "leaveType": "PERSONAL",
+    "startTime": y.strftime("%Y-%m-%d %H:%M:%S"),
+    "endTime": (y + timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S"),
+    "reason": "探针-事后补假", "contactPhone": "13900000001",
+}
+st, b = call("POST", "/student/applications", p_ret, stu)
+rid = (b.get("data") or {}).get("id")
+check("事后补假提交成功", b.get("code") == 0, "code=%s msg=%s" % (b.get("code"), b.get("message")))
+if rid:
+    row = sql("SELECT is_retroactive, IFNULL(student_class_id,''), IFNULL(approver_teacher_id,''), "
+              "IFNULL(leave_type_name,'') FROM leave_application WHERE id=%s" % rid)[0]
+    check("补假标记与快照字段落库",
+          row[0] == "1" and row[1] != "" and row[2] != "" and row[3] != "",
+          "retro=%s class=%s approver=%s type=%s" % tuple(row))
+    t_uid = sql("SELECT id FROM `user` WHERE username='T2023001'")[0][0]
+    ncnt = sql("SELECT COUNT(*) FROM notification WHERE receiver_id=%s AND business_id=%s" % (t_uid, rid))[0][0]
+    check("提交后生成教师通知", int(ncnt) >= 1, "count=%s" % ncnt)
+    st, b = call("POST", "/teacher/applications/%s/approve" % rid, {"comment": "同意"}, tea)
+    check("补假批准成功", b.get("code") == 0, "code=%s msg=%s" % (b.get("code"), b.get("message")))
+    st, b = call("GET", "/student/applications/%s" % rid, None, stu)
+    d = b.get("data") or {}
+    check("补假批准即 COMPLETED", d.get("effectiveStatus") == "COMPLETED", "实际=%s" % d.get("effectiveStatus"))
+    check("补假 actualEndTime = endTime（不按审批时刻）",
+          d.get("actualEndTime") == d.get("endTime"),
+          "actual=%s end=%s" % (d.get("actualEndTime"), d.get("endTime")))
+
+# ------ 11. 病假>2天材料 & >7天长假拦截 ------
+print("\n--- 11. 病假材料与长假分级 ---")
+s1 = datetime.now() + timedelta(days=1)
+p_sick = {
+    "leaveScene": "OFF_CAMPUS", "leaveType": "SICK",
+    "startTime": s1.strftime("%Y-%m-%d %H:%M:%S"),
+    "endTime": (s1 + timedelta(days=3)).strftime("%Y-%m-%d %H:%M:%S"),
+    "reason": "探针-病假无材料", "destination": "湖北省武汉市", "contactPhone": "13900000001",
+}
+st, b = call("POST", "/student/applications", p_sick, stu)
+check("病假超过 2 天未传材料被拒（40001）", b.get("code") == 40001 and "材料" in (b.get("message") or ""),
+      "code=%s msg=%s" % (b.get("code"), b.get("message")))
+
+p_long = {
+    "leaveScene": "OFF_CAMPUS", "leaveType": "PERSONAL",
+    "startTime": s1.strftime("%Y-%m-%d %H:%M:%S"),
+    "endTime": (s1 + timedelta(days=10)).strftime("%Y-%m-%d %H:%M:%S"),
+    "reason": "探针-超长假", "destination": "湖北省武汉市", "contactPhone": "13900000001",
+}
+st, b = call("POST", "/student/applications", p_long, stu)
+check("超过 7 天被拦并提示线下审批（42201）",
+      b.get("code") == 42201 and "线下" in (b.get("message") or ""),
+      "code=%s msg=%s" % (b.get("code"), b.get("message")))
+
+# ------ 12. PENDING 超时自动关闭（#9） ------
+print("\n--- 12. PENDING 超时自动关闭（约 15s） ---")
+stu_id = sql("SELECT sp.id FROM student_profile sp JOIN `user` u ON u.id=sp.user_id "
+             "WHERE u.username='2023001001'")[0][0]
+no = "PROBE-EXP-%d" % int(time.time())
+sql("INSERT INTO leave_application (application_no, student_id, leave_scene, leave_type, start_time, end_time, "
+    "reason, status, created_at, updated_at) VALUES ('%s', %s, 'ON_CAMPUS', 'PERSONAL', "
+    "DATE_SUB(NOW(), INTERVAL 2 DAY), DATE_SUB(NOW(), INTERVAL 1 DAY), '探针-超时', 'PENDING', NOW(), NOW())"
+    % (no, stu_id))
+eid = sql("SELECT id FROM leave_application WHERE application_no='%s'" % no)[0][0]
+closed = False
+for _ in range(30):
+    time.sleep(1)
+    stt = sql("SELECT status FROM leave_application WHERE id=%s" % eid)[0][0]
+    if stt == "WITHDRAWN":
+        closed = True
+        break
+check("过期 PENDING 被定时任务自动关闭为 WITHDRAWN", closed,
+      "status=%s" % sql("SELECT status FROM leave_application WHERE id=%s" % eid)[0][0])
+lc = sql("SELECT COUNT(*) FROM leave_approval_log WHERE application_id=%s AND action='AUTO_EXPIRE'" % eid)[0][0]
+check("写入 AUTO_EXPIRE 审批日志", int(lc) == 1, "count=%s" % lc)
+
+# ------ 13. 撤销批准 / 管理员重开 / 强制关闭（#17） ------
+print("\n--- 13. 撤销批准与管理员纠错 ---")
+s3 = datetime.now() + timedelta(days=1)
+p_flow = {
+    "leaveScene": "ON_CAMPUS", "leaveType": "PERSONAL",
+    "startTime": s3.strftime("%Y-%m-%d %H:%M:%S"),
+    "endTime": (s3 + timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S"),
+    "reason": "探针-撤销驳回", "contactPhone": "13900000001",
+}
+st, b = call("POST", "/student/applications", p_flow, stu)
+fid = (b.get("data") or {}).get("id")
+check("纠错流程申请创建", bool(fid), "code=%s" % b.get("code"))
+if fid:
+    call("POST", "/teacher/applications/%s/approve" % fid, {"comment": "同意"}, tea)
+    st, b = call("POST", "/teacher/applications/%s/revoke" % fid, {"reason": "误批，学生时间填错"}, tea)
+    check("教师撤销批准成功", b.get("code") == 0, "code=%s msg=%s" % (b.get("code"), b.get("message")))
+    stt = sql("SELECT status FROM leave_application WHERE id=%s" % fid)[0][0]
+    check("撤销后退回 PENDING", stt == "PENDING", stt)
+    call("POST", "/teacher/applications/%s/reject" % fid, {"reason": "时间不符"}, tea)
+    st, b = call("POST", "/admin/applications/%s/reopen" % fid, {"reason": "学生补充说明"}, adm)
+    check("管理员重开成功", b.get("code") == 0, "code=%s msg=%s" % (b.get("code"), b.get("message")))
+    stt = sql("SELECT status FROM leave_application WHERE id=%s" % fid)[0][0]
+    check("重开后回到 PENDING", stt == "PENDING", stt)
+    st, b = call("POST", "/admin/applications/%s/close" % fid, {"reason": "管理员核对后关闭"}, adm)
+    check("管理员强制关闭成功", b.get("code") == 0, "code=%s msg=%s" % (b.get("code"), b.get("message")))
+    stt = sql("SELECT status FROM leave_application WHERE id=%s" % fid)[0][0]
+    check("关闭后为 CANCELLED", stt == "CANCELLED", stt)
+
+# ------ 14. 无辅导员待办池 + 管理员代批（#12） ------
+print("\n--- 14. 无辅导员待办池与管理员代批 ---")
+zhou = sql("SELECT sp.id, sp.class_id FROM student_profile sp JOIN `user` u ON u.id=sp.user_id "
+           "WHERE u.username='2023002001'")[0]
+zhou_sid, zhou_cls = zhou[0], zhou[1]
+bind_rows = sql("SELECT id, teacher_id, class_id, created_at FROM teacher_class "
+                "WHERE class_id=%s LIMIT 1" % zhou_cls)
+bind_row = bind_rows[0] if bind_rows else None
+t2 = login("2023002001")
+try:
+    sql("DELETE FROM teacher_class WHERE class_id=%s" % zhou_cls)
+    s4 = datetime.now() + timedelta(days=2)
+    p_pool = {
+        "leaveScene": "ON_CAMPUS", "leaveType": "PERSONAL",
+        "startTime": s4.strftime("%Y-%m-%d %H:%M:%S"),
+        "endTime": (s4 + timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S"),
+        "reason": "探针-无辅导员提交", "contactPhone": "13900000002",
+    }
+    st, b = call("POST", "/student/applications", p_pool, t2)
+    pid2 = (b.get("data") or {}).get("id")
+    check("无辅导员时仍可提交（进入待办池）", b.get("code") == 0 and bool(pid2),
+          "code=%s msg=%s" % (b.get("code"), b.get("message")))
+    if pid2:
+        ap = sql("SELECT COALESCE(approver_teacher_id, 0) FROM leave_application WHERE id=%s" % pid2)[0][0]
+        check("待办池申请 approver_teacher_id 为空", ap == "0", ap)
+        st, b = call("POST", "/admin/applications/%s/approve" % pid2, {"comment": "管理员代批"}, adm)
+        check("管理员代批成功（42201 之外的 0）", b.get("code") == 0, "code=%s msg=%s" % (b.get("code"), b.get("message")))
+        stt = sql("SELECT status FROM leave_application WHERE id=%s" % pid2)[0][0]
+        check("代批后状态 APPROVED", stt == "APPROVED", stt)
+        sql("DELETE FROM leave_approval_log WHERE application_id=%s; "
+            "DELETE FROM notification WHERE business_id=%s AND business_type='APPLICATION'; "
+            "DELETE FROM leave_application WHERE id=%s;" % (pid2, pid2, pid2))
+finally:
+    if bind_row:
+        sql("INSERT IGNORE INTO teacher_class (id, teacher_id, class_id, created_at) VALUES (%s,%s,%s,'%s')"
+            % (bind_row[0], bind_row[1], bind_row[2], bind_row[3]))
 
 # ---------------------------------------------------------------
 passed = sum(1 for ok, _, _ in results if ok)

@@ -268,7 +268,7 @@ public class TeacherQueryService {
         t.put("type", type);
         t.put("id", a.getId());
         t.put("studentName", nameOf(sp, userMap));
-        t.put("summary", sceneLabel(a.getLeaveScene()) + " · " + typeLabel(a.getLeaveType()));
+        t.put("summary", sceneLabel(a.getLeaveScene()) + " · " + typeOf(a));
         t.put("timeRange", DT.format(a.getStartTime()) + " — " + DT.format(a.getEndTime()));
         t.put("tag", tag);
         return t;
@@ -290,14 +290,24 @@ public class TeacherQueryService {
                                                         String keyword, String startDate, String endDate,
                                                         int page, int size) {
         List<Long> students = filterStudents(classId, keyword);
-        if (students.isEmpty()) {
+        boolean pendingTab = "pending".equalsIgnoreCase(tab);
+        Long me = CurrentUser.requireUserId();
+        boolean includeSnapshot = pendingTab && (keyword == null || keyword.isBlank());
+        if (students.isEmpty() && !includeSnapshot) {
             return new PageResult<>(List.of(), 0, page, size);
         }
 
-        var q = Wrappers.<LeaveApplication>lambdaQuery()
-                .in(LeaveApplication::getStudentId, students);
+        var q = Wrappers.<LeaveApplication>lambdaQuery();
+        if (students.isEmpty()) {
+            q.eq(LeaveApplication::getApproverTeacherId, me);
+        } else if (includeSnapshot) {
+            // #17：转班后旧待办仍归提交时的审批辅导员（按快照 approver_teacher_id 认）
+            q.and(w -> w.in(LeaveApplication::getStudentId, students)
+                    .or().eq(LeaveApplication::getApproverTeacherId, me));
+        } else {
+            q.in(LeaveApplication::getStudentId, students);
+        }
 
-        boolean pendingTab = "pending".equalsIgnoreCase(tab);
         if (pendingTab) {
             q.eq(LeaveApplication::getStatus, "PENDING").orderByAsc(LeaveApplication::getCreatedAt);
         } else {
@@ -387,7 +397,9 @@ public class TeacherQueryService {
             r.put("emergencyContact", sp == null ? ""
                     : nz(sp.getEmergencyContact()) + (nz(sp.getEmergencyPhone()).isEmpty() ? "" : " " + sp.getEmergencyPhone()));
             r.put("scene", sceneLabel(a.getLeaveScene()));
-            r.put("type", typeLabel(a.getLeaveType()));
+            r.put("type", typeOf(a));
+            r.put("retroactive", a.getIsRetroactive() != null && a.getIsRetroactive() == 1);
+            r.put("unassigned", a.getApproverTeacherId() == null);
             r.put("start", DT.format(a.getStartTime()));
             r.put("end", DT.format(a.getEndTime()));
             r.put("status", a.getStatus());
@@ -546,7 +558,7 @@ public class TeacherQueryService {
             x.put("studentName", u == null ? "" : u.getRealName());
             x.put("className", sp == null ? "" : clsMap.getOrDefault(sp.getClassId(), ""));
             x.put("scene", a == null ? "" : sceneLabel(a.getLeaveScene()));
-            x.put("type", a == null ? "" : typeLabel(a.getLeaveType()));
+            x.put("type", a == null ? "" : typeOf(a));
             x.put("originEnd", a == null ? "" : DT.format(a.getEndTime()));
             x.put("requestedEnd", DT.format(e.getRequestedEndTime()));
             x.put("reason", nz(e.getReason()));
@@ -608,7 +620,7 @@ public class TeacherQueryService {
             x.put("applicationId", c.getApplicationId());
             x.put("studentName", nameOf(sp, userMap));
             x.put("studentNo", sp == null ? "" : sp.getStudentNo());
-            x.put("summary", a == null ? "" : sceneLabel(a.getLeaveScene()) + " · " + typeLabel(a.getLeaveType()));
+            x.put("summary", a == null ? "" : sceneLabel(a.getLeaveScene()) + " · " + typeOf(a));
             x.put("reviewedAt", c.getReviewedAt() == null ? "" : DT.format(c.getReviewedAt()));
             return x;
         }).collect(Collectors.toList());
@@ -739,11 +751,16 @@ public class TeacherQueryService {
                 .filter(x -> Set.of("APPROVED", "COMPLETED").contains(x.getStatus())).count();
         long completed = apps.stream().filter(x -> "COMPLETED".equals(x.getStatus())).count();
         long overdue = apps.stream().filter(x -> EffectiveStatus.of(x, now) == EffectiveStatus.OVERDUE).count();
+        long rejected = apps.stream().filter(x -> "REJECTED".equals(x.getStatus())).count();
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("totalApplications", apps.size());
         m.put("approved", approved);
         m.put("completed", completed);
         m.put("currentOverdue", overdue);
+        // 与 01 §32.1 统一口径（时间维度 created_at，比例保留 1 位小数）
+        m.put("rejected", rejected);
+        m.put("rejectRate", apps.isEmpty() ? 0.0 : Math.round(rejected * 1000.0 / apps.size()) / 10.0);
+        m.put("overdueRate", approved == 0 ? 0.0 : Math.round(overdue * 1000.0 / approved) / 10.0);
         return m;
     }
 
@@ -780,7 +797,11 @@ public class TeacherQueryService {
     private LeaveApplication mustInScope(Long appId) {
         LeaveApplication a = applicationMapper.selectById(appId);
         if (a == null) throw new BizException(ErrorCode.NOT_FOUND, "申请不存在");
-        scope.assertStudentInScope(a.getStudentId());
+        // #17：审批人快照是当前教师时放行（转班后旧申请仍归原辅导员）
+        if (a.getApproverTeacherId() == null
+                || !a.getApproverTeacherId().equals(CurrentUser.requireUserId())) {
+            scope.assertStudentInScope(a.getStudentId());
+        }
         return a;
     }
 
@@ -803,6 +824,14 @@ public class TeacherQueryService {
 
     public String typeLabel(String type) {
         return leaveTypeService.label(type);
+    }
+
+    /** 优先用提交时快照的类型名，老数据回退字典 */
+    private String typeOf(LeaveApplication a) {
+        if (a != null && a.getLeaveTypeName() != null && !a.getLeaveTypeName().isBlank()) {
+            return a.getLeaveTypeName();
+        }
+        return a == null ? "" : leaveTypeService.label(a.getLeaveType());
     }
 
     /** 材料类型（与小程序 format.materialLabel 保持同一套中文） */

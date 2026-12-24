@@ -7,6 +7,7 @@ import com.campusleave.common.ErrorCode;
 import com.campusleave.common.PageResult;
 import com.campusleave.domain.entity.*;
 import com.campusleave.domain.mapper.*;
+import com.campusleave.common.NotificationService;
 import com.campusleave.security.CurrentUser;
 import com.campusleave.service.LeaveTypeService;
 import com.campusleave.student.EffectiveStatus;
@@ -49,6 +50,8 @@ public class AdminService {
     private final LeaveApplicationMapper applicationMapper;
     private final LeaveCheckinLogMapper checkinLogMapper;
     private final LeaveExtensionMapper extensionMapper;
+    private final com.campusleave.domain.mapper.LeaveApprovalLogMapper approvalLogMapper;
+    private final NotificationService notificationService;
     private final SystemConfigMapper configMapper;
     private final PasswordEncoder passwordEncoder;
     private final WxBindingMapper wxBindingMapper;
@@ -212,6 +215,22 @@ public class AdminService {
                 .setSql("token_version = token_version + 1")
                 .set(User::getUpdatedAt, LocalDateTime.now())
                 .eq(User::getId, id));
+
+        // #12 停用教师：其名下待审批申请清空审批人 → 自动回到管理员待办池
+        if ("DISABLED".equals(status) && "TEACHER".equals(u.getRole())) {
+            int moved = applicationMapper.update(null, Wrappers.<LeaveApplication>lambdaUpdate()
+                    .set(LeaveApplication::getApproverTeacherId, null)
+                    .eq(LeaveApplication::getApproverTeacherId, id)
+                    .eq(LeaveApplication::getStatus, "PENDING"));
+            if (moved > 0) {
+                List<User> admins = userMapper.selectList(Wrappers.<User>lambdaQuery()
+                        .eq(User::getRole, "ADMIN").eq(User::getStatus, "ACTIVE"));
+                for (User ad : admins) {
+                    notificationService.notifyUser(ad.getId(), "APPLICATION_POOL", "有请假申请转入待办池",
+                            "辅导员 " + u.getRealName() + " 已停用，" + moved + " 条待审批申请转入管理员待办池", null);
+                }
+            }
+        }
     }
 
     public void resetPassword(Long id, String newPassword) {
@@ -534,6 +553,11 @@ public class AdminService {
         r.put("approved", approved);
         r.put("completed", completed);
         r.put("currentOverdue", overdue);
+        // 统一口径（01 §32.1）：时间维度 created_at；驳回率/逾期率与教师端同公式
+        long rejected = apps.stream().filter(a -> "REJECTED".equals(a.getStatus())).count();
+        r.put("rejected", rejected);
+        r.put("rejectRate", apps.isEmpty() ? 0.0 : Math.round(rejected * 1000.0 / apps.size()) / 10.0);
+        r.put("overdueRate", approved == 0 ? 0.0 : Math.round(overdue * 1000.0 / approved) / 10.0);
         r.put("pending", pending);
         return r;
     }
@@ -703,12 +727,14 @@ public class AdminService {
             m.put("studentName", u == null ? "—" : u.getRealName());
             m.put("className", sp == null ? "" : clsMap.getOrDefault(sp.getClassId(), ""));
             m.put("scene", "OFF_CAMPUS".equals(a.getLeaveScene()) ? "离校" : "校内");
-            m.put("type", leaveTypeService.label(a.getLeaveType()));
+            m.put("type", typeOf(a));
             m.put("start", a.getStartTime() == null ? "" : DT.format(a.getStartTime()));
             m.put("end", a.getEndTime() == null ? "" : DT.format(a.getEndTime()));
             m.put("status", a.getStatus());
             m.put("effective", EffectiveStatus.of(a, now).name());
             m.put("submittedAt", a.getCreatedAt() == null ? "" : DT.format(a.getCreatedAt()));
+            m.put("retroactive", a.getIsRetroactive() != null && a.getIsRetroactive() == 1);
+            m.put("unassigned", a.getApproverTeacherId() == null);
             rows.add(m);
         }
         return rows;
@@ -724,10 +750,22 @@ public class AdminService {
      * @param review  PENDING_REVIEW 时只返回有人工核验待处理的
      * @param keyword 学生姓名 / 学号 / 班级 模糊匹配
      */
-    public PageResult<Map<String, Object>> applications(String scope, String review,
+    public PageResult<Map<String, Object>> applications(String scope, String review, String status,
                                                         String keyword, int page, int size) {
+        return applications(scope, review, status, keyword, null, page, size);
+    }
+
+    public PageResult<Map<String, Object>> applications(String scope, String review, String status,
+                                                        String keyword, Boolean pool, int page, int size) {
         var q = Wrappers.<LeaveApplication>lambdaQuery();
 
+        if (status != null && !status.isBlank()) {
+            q.eq(LeaveApplication::getStatus, status.trim().toUpperCase());
+        }
+        if (Boolean.TRUE.equals(pool)) {
+            // 管理员待办池：待审批且没有辅导员认领（无辅导员 / 原辅导员已停用转回）
+            q.eq(LeaveApplication::getStatus, "PENDING").isNull(LeaveApplication::getApproverTeacherId);
+        }
         if ("pending".equalsIgnoreCase(scope)) {
             q.eq(LeaveApplication::getStatus, "PENDING");
         } else if ("done".equalsIgnoreCase(scope)) {
@@ -831,7 +869,7 @@ public class AdminService {
             m.put("className", sp == null ? "" : clsMap.getOrDefault(sp.getClassId(), ""));
             m.put("scene", "OFF_CAMPUS".equals(a.getLeaveScene()) ? "离校" : "校内");
             m.put("sceneCode", a.getLeaveScene());
-            m.put("type", leaveTypeService.label(a.getLeaveType()));
+            m.put("type", typeOf(a));
             m.put("typeCode", a.getLeaveType());
             m.put("start", a.getStartTime() == null ? "" : DT.format(a.getStartTime()));
             m.put("end", a.getEndTime() == null ? "" : DT.format(a.getEndTime()));
@@ -1002,6 +1040,138 @@ public class AdminService {
     }
 
     // ==================== 7.8 请假类型管理（V1.4） ====================
+
+    // ==================== 7.6 申请代批 / 纠错（V1.9，#12 #17） ====================
+
+    private void appLog(Long appId, String action, String oldSt, String newSt, String comment) {
+        LeaveApprovalLog l = new LeaveApprovalLog();
+        l.setApplicationId(appId);
+        l.setOperatorId(CurrentUser.requireUserId());
+        l.setAction(action);
+        l.setOldStatus(oldSt);
+        l.setNewStatus(newSt);
+        l.setComment(comment);
+        l.setCreatedAt(LocalDateTime.now());
+        approvalLogMapper.insert(l);
+    }
+
+    /** 管理员代批（无辅导员待办池 / 代理审批）。补假同教师端：批准即 COMPLETED。 */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> approveApplication(Long id, String comment) {
+        LeaveApplication app = applicationMapper.selectOne(Wrappers.<LeaveApplication>lambdaQuery()
+                .eq(LeaveApplication::getId, id).last("FOR UPDATE"));
+        if (app == null) throw new BizException(ErrorCode.NOT_FOUND, "申请不存在");
+        boolean retro = app.getIsRetroactive() != null && app.getIsRetroactive() == 1;
+        LocalDateTime now = LocalDateTime.now();
+        String newSt = retro ? "COMPLETED" : "APPROVED";
+        int rows = applicationMapper.update(null,
+                Wrappers.<LeaveApplication>lambdaUpdate()
+                        .set(LeaveApplication::getStatus, newSt)
+                        .set(LeaveApplication::getApprovedByUserId, CurrentUser.requireUserId())
+                        .set(LeaveApplication::getApprovedAt, now)
+                        .set(retro, LeaveApplication::getActualEndTime, app.getEndTime())
+                        .set(LeaveApplication::getUpdatedAt, now)
+                        .eq(LeaveApplication::getId, id)
+                        .eq(LeaveApplication::getStatus, "PENDING"));
+        if (rows != 1) throw new BizException(ErrorCode.STATUS_CONFLICT, "该申请已被处理，请刷新");
+        appLog(id, "ADMIN_APPROVE", "PENDING", newSt,
+                comment == null || comment.isBlank() ? "管理员代批" : comment.trim());
+        notificationService.notifyStudent(app.getStudentId(), "LEAVE_APPROVED", "请假已通过",
+                "管理员已代为审批通过你的请假申请", id);
+        return Map.of("id", id, "status", newSt);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void rejectApplication(Long id, String reason) {
+        if (reason == null || reason.isBlank()) throw new BizException(ErrorCode.BAD_PARAM, "驳回理由必填");
+        LeaveApplication app = applicationMapper.selectOne(Wrappers.<LeaveApplication>lambdaQuery()
+                .eq(LeaveApplication::getId, id).last("FOR UPDATE"));
+        if (app == null) throw new BizException(ErrorCode.NOT_FOUND, "申请不存在");
+        LocalDateTime now = LocalDateTime.now();
+        int rows = applicationMapper.update(null,
+                Wrappers.<LeaveApplication>lambdaUpdate()
+                        .set(LeaveApplication::getStatus, "REJECTED")
+                        .set(LeaveApplication::getApprovedByUserId, CurrentUser.requireUserId())
+                        .set(LeaveApplication::getApprovedAt, now)
+                        .set(LeaveApplication::getUpdatedAt, now)
+                        .eq(LeaveApplication::getId, id)
+                        .eq(LeaveApplication::getStatus, "PENDING"));
+        if (rows != 1) throw new BizException(ErrorCode.STATUS_CONFLICT, "该申请已被处理，请刷新");
+        appLog(id, "ADMIN_REJECT", "PENDING", "REJECTED", reason.trim());
+        notificationService.notifyStudent(app.getStudentId(), "LEAVE_REJECTED", "请假被驳回",
+                "驳回理由：" + reason.trim(), id);
+    }
+
+    /** 管理员重开：驳回 / 已撤回 / 已取消 → 重新回到 PENDING */
+    @Transactional(rollbackFor = Exception.class)
+    public void reopenApplication(Long id, String reason) {
+        if (reason == null || reason.isBlank()) throw new BizException(ErrorCode.BAD_PARAM, "重开原因必填");
+        LeaveApplication app = applicationMapper.selectById(id);
+        if (app == null) throw new BizException(ErrorCode.NOT_FOUND, "申请不存在");
+        LocalDateTime now = LocalDateTime.now();
+        int rows = applicationMapper.update(null,
+                Wrappers.<LeaveApplication>lambdaUpdate()
+                        .set(LeaveApplication::getStatus, "PENDING")
+                        .set(LeaveApplication::getApprovedByUserId, null)
+                        .set(LeaveApplication::getApprovedAt, null)
+                        .set(LeaveApplication::getCancelReason, null)
+                        .set(LeaveApplication::getCancelledAt, null)
+                        .set(LeaveApplication::getCancelledByUserId, null)
+                        .set(LeaveApplication::getUpdatedAt, now)
+                        .eq(LeaveApplication::getId, id)
+                        .in(LeaveApplication::getStatus, List.of("REJECTED", "WITHDRAWN", "CANCELLED")));
+        if (rows != 1) throw new BizException(ErrorCode.ACTION_NOT_ALLOWED, "只有已驳回 / 已撤回 / 已取消的申请可以重开");
+        appLog(id, "ADMIN_REOPEN", app.getStatus(), "PENDING", reason.trim());
+        notificationService.notifyStudent(app.getStudentId(), "LEAVE_REOPENED", "申请已重新打开",
+                "管理员已重开你的请假申请，等待重新审批。原因：" + reason.trim(), id);
+    }
+
+    /** 管理员强制关闭：待审批 / 已批准且未完成 → CANCELLED */
+    @Transactional(rollbackFor = Exception.class)
+    public void closeApplication(Long id, String reason) {
+        if (reason == null || reason.isBlank()) throw new BizException(ErrorCode.BAD_PARAM, "关闭原因必填");
+        LeaveApplication app = applicationMapper.selectById(id);
+        if (app == null) throw new BizException(ErrorCode.NOT_FOUND, "申请不存在");
+        LocalDateTime now = LocalDateTime.now();
+        int rows = applicationMapper.update(null,
+                Wrappers.<LeaveApplication>lambdaUpdate()
+                        .set(LeaveApplication::getStatus, "CANCELLED")
+                        .set(LeaveApplication::getCancelReason, reason.trim())
+                        .set(LeaveApplication::getCancelledAt, now)
+                        .set(LeaveApplication::getCancelledByUserId, CurrentUser.requireUserId())
+                        .set(LeaveApplication::getUpdatedAt, now)
+                        .eq(LeaveApplication::getId, id)
+                        .in(LeaveApplication::getStatus, List.of("PENDING", "APPROVED"))
+                        .isNull(LeaveApplication::getActualEndTime));
+        if (rows != 1) throw new BizException(ErrorCode.ACTION_NOT_ALLOWED, "只有待审批或已批准未完成的申请可以强制关闭");
+        appLog(id, "ADMIN_CLOSE", app.getStatus(), "CANCELLED", reason.trim());
+        notificationService.notifyStudent(app.getStudentId(), "LEAVE_CLOSED", "请假已被管理员关闭",
+                "关闭原因：" + reason.trim(), id);
+    }
+
+    /** 管理员把待审批申请指派给某位教师（user.id） */
+    public void assignApplication(Long id, Long teacherUserId) {
+        TeacherProfile tp = teacherMapper.selectOne(
+                Wrappers.<TeacherProfile>lambdaQuery().eq(TeacherProfile::getUserId, teacherUserId));
+        if (tp == null) throw new BizException(ErrorCode.NOT_FOUND, "教师不存在");
+        int rows = applicationMapper.update(null,
+                Wrappers.<LeaveApplication>lambdaUpdate()
+                        .set(LeaveApplication::getApproverTeacherId, teacherUserId)
+                        .set(LeaveApplication::getUpdatedAt, LocalDateTime.now())
+                        .eq(LeaveApplication::getId, id)
+                        .eq(LeaveApplication::getStatus, "PENDING"));
+        if (rows != 1) throw new BizException(ErrorCode.STATUS_CONFLICT, "只有待审批申请可以指派");
+        notificationService.notifyUser(teacherUserId, "APPLICATION_ASSIGNED", "有指派给你的请假申请",
+                "管理员把一条待审批请假申请指派给你处理", id);
+    }
+
+    /** 类型名快照优先（类型改名不改写历史） */
+    private String typeOf(LeaveApplication a) {
+        if (a != null && a.getLeaveTypeName() != null && !a.getLeaveTypeName().isBlank()) {
+            return a.getLeaveTypeName();
+        }
+        return a == null ? "" : leaveTypeService.label(a.getLeaveType());
+    }
 
     public List<Map<String, Object>> leaveTypes() {
         return leaveTypeService.adminList();

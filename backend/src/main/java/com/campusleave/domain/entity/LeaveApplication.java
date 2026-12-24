@@ -27,8 +27,12 @@ public class LeaveApplication {
     private Long id;
     private String applicationNo;      // 申请编号，唯一（如 LA202610200001）
     private Long studentId;            // 学生ID（student_profile.id，不是 user.id）
+    private Long studentClassId;       // 提交时的班级快照（V1.9，转班后旧待办仍认原辅导员）
     private String leaveScene;         // OFF_CAMPUS 离校 / ON_CAMPUS 校内
     private String leaveType;          // SICK / PERSONAL / OTHER
+    private String leaveTypeName;      // 提交时的类型名称快照（V1.9，类型改名历史不改写）
+    private Integer isRetroactive;     // 1=事后补假（批准即 COMPLETED）
+    private Integer adminOverride;     // 1=管理员代录/特批（超 7 天长假）
     private LocalDateTime startTime;   // 请假开始时间
     private LocalDateTime endTime;     // 当前已批准的有效结束时间（续假通过会往后推）
     private String reason;             // 请假原因
@@ -40,6 +44,7 @@ public class LeaveApplication {
     private LocalDateTime cancelledAt;
     private Long cancelledByUserId;
     private Long approvedByUserId;     // 审批人 user.id
+    private Long approverTeacherId;    // 审批辅导员 user.id 快照；NULL=管理员待办池（V1.9）
     private LocalDateTime approvedAt;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

@@ -94,12 +94,12 @@ check("同键重复提交返回首次结果（不报 40903）",
 check("回放的申请编号一致", again.get("applicationNo") == app_no,
       "no=%s" % again.get("applicationNo"))
 
-# ---------- 3. 同键但内容不同 → 仍以首次为准 ----------
+# ---------- 3. 同键但内容不同 → 40901（请求体指纹不一致） ----------
 other_start = start + timedelta(days=1)
 st, b = call("POST", "/student/applications", payload(other_start, other_start + timedelta(hours=2)), stu_token,
              headers={"Idempotency-Key": key})
-check("同键不同内容仍回放首次结果", b.get("code") == 0 and (b.get("data") or {}).get("id") == app_id,
-      "code=%s id=%s" % (b.get("code"), (b.get("data") or {}).get("id")))
+check("同键不同内容被拒 40901（V1.8 请求指纹）", b.get("code") == 40901,
+      "code=%s msg=%s" % (b.get("code"), b.get("message")))
 
 # ---------- 4. 不带键重复提交 → 仍被时间重叠挡住 ----------
 st, b = call("POST", "/student/applications", payload(start, end), stu_token)
@@ -115,9 +115,10 @@ check("换键重复提交被时间重叠拦住", b.get("code") == 40903,
 # ---------- 6. 幂等键按用户隔离 ----------
 st, b = call("POST", "/student/applications", payload(start, end, "幂等探针：学生2"), stu2_token,
              headers={"Idempotency-Key": key})
+stu2_app = (b.get("data") or {}).get("id")
 check("另一学生复用同键不受影响（各自成功）",
-      b.get("code") == 0 and (b.get("data") or {}).get("id") != app_id,
-      "code=%s id=%s" % (b.get("code"), (b.get("data") or {}).get("id")))
+      b.get("code") == 0 and stu2_app is not None and stu2_app != app_id,
+      "code=%s id=%s" % (b.get("code"), stu2_app))
 
 # ---------- 7. 超长键被忽略（不报错，走正常校验） ----------
 st, b = call("POST", "/student/applications", payload(start, end), stu_token,
@@ -126,6 +127,17 @@ check("超长键当未带处理（被时间重叠拦）", b.get("code") == 40903
       "code=%s msg=%s" % (b.get("code"), b.get("message")))
 
 # ---------- 8. 清理 ----------
+# 周同学（2023002001）不在 reseed_demo 的清理范围内（它只清李/陈，保留周同学"零记录"态），
+# 这里自己把学生2 建的那条申请物理删掉，别让"首页零记录态"被探针污染。
+if stu2_app:
+    db_exec = os.path.join(os.path.dirname(os.path.abspath(__file__)), "db_exec.py")
+    subprocess.run([sys.executable, db_exec,
+                    "DELETE FROM leave_approval_log WHERE application_id=%s; "
+                    "DELETE FROM leave_material WHERE application_id=%s; "
+                    "DELETE FROM notification WHERE business_type='APPLICATION' AND business_id=%s; "
+                    "DELETE FROM leave_application WHERE id=%s;"
+                    % (stu2_app, stu2_app, stu2_app, stu2_app)],
+                   capture_output=True, text=True, encoding="utf-8")
 script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reseed_demo.py")
 r = subprocess.run([sys.executable, script], capture_output=True, text=True, encoding="utf-8")
 check("reseed 清理演示数据与幂等记录", r.returncode == 0, (r.stdout or r.stderr or "").strip()[:60])

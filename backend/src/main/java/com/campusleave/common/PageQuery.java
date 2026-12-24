@@ -22,7 +22,7 @@ public final class PageQuery {
     public static final int DEFAULT_SIZE = 20;
 
     /** size 上限：单次最多返回 100 条 */
-    public static final int MAX_SIZE = 100;
+    public static final int MAX_SIZE = 200;
 
     private PageQuery() {
     }

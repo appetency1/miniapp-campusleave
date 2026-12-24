@@ -83,6 +83,8 @@ public class NotificationService {
                         Wrappers.<Notification>lambdaUpdate()
                                 .set(Notification::getTitle, title)
                                 .set(Notification::getContent, content)
+                                // 新内容重新算未读：以前只刷标题/正文，学生已读后再次提醒会继续是已读
+                                .set(Notification::getIsRead, 0)
                                 .eq(Notification::getReceiverId, userId)
                                 .eq(Notification::getDedupKey, n.getDedupKey()));
             }

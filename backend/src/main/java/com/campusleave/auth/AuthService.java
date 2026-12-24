@@ -393,11 +393,24 @@ public class AuthService {
 
     /** 签发令牌 + 组装响应（账号密码登录与微信登录共用，保证两端拿到的结构一致） */
     private Map<String, Object> issueToken(User user) {
-        user.setLastLoginAt(LocalDateTime.now());
-        userMapper.updateById(user);
+        int tv = user.getTokenVersion() == null ? 0 : user.getTokenVersion();
+        // 只更新 last_login_at，且条件带上登录时读到的状态/密码哈希/令牌版本：
+        // 以前 updateById(user) 整行回写，并发下管理员刚停用或重置的密码会被旧对象写回。
+        int touched = userMapper.update(null, Wrappers.<User>lambdaUpdate()
+                .set(User::getLastLoginAt, LocalDateTime.now())
+                .eq(User::getId, user.getId())
+                .eq(User::getStatus, "ACTIVE")
+                .eq(User::getPasswordHash, user.getPasswordHash())
+                .eq(User::getTokenVersion, tv));
+        if (touched != 1) {
+            User fresh = userMapper.selectById(user.getId());
+            if (fresh == null || !"ACTIVE".equals(fresh.getStatus())) {
+                throw new BizException(ErrorCode.ACCOUNT_DISABLED);
+            }
+            throw new BizException(ErrorCode.BAD_CREDENTIALS, "账号凭据已变更，请重新登录");
+        }
 
-        String token = jwtUtil.generate(user.getId(), user.getUsername(), user.getRole(),
-                user.getTokenVersion() == null ? 0 : user.getTokenVersion());
+        String token = jwtUtil.generate(user.getId(), user.getUsername(), user.getRole(), tv);
 
         Map<String, Object> data = new HashMap<>();
         data.put("token", token);
