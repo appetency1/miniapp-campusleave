@@ -111,6 +111,16 @@ public class StudentCommandService {
             throw new BizException(ErrorCode.TIME_INVALID, "开始时间不能早于当前时间");
         }
 
+        // ③ 校内请假单次最长 ON_CAMPUS_MAX_HOURS（默认 24 小时）：校内场景不要求 GPS 定位、
+        //    结束时点一下就能销假，不设上限等于整个定位销假设计可以被"填成校内"绕过（01 §11）。
+        if ("ON_CAMPUS".equals(req.getLeaveScene())) {
+            int maxHours = intConfig("ON_CAMPUS_MAX_HOURS", 24);
+            if (java.time.Duration.between(start, end).toMinutes() > maxHours * 60L) {
+                throw new BizException(ErrorCode.BAD_PARAM,
+                        "校内请假单次最长 " + maxHours + " 小时，超过请选择离校请假");
+            }
+        }
+
         // ③ 离校必须写清去向（辅导员要知道人往哪去，安全兜底）
         if ("OFF_CAMPUS".equals(req.getLeaveScene())
                 && (req.getDestination() == null || req.getDestination().trim().length() < 2)) {
@@ -126,6 +136,20 @@ public class StudentCommandService {
         studentMapper.selectOne(Wrappers.<StudentProfile>lambdaQuery()
                 .eq(StudentProfile::getId, sp.getId())
                 .last("FOR UPDATE"));
+
+        // ④-a 存在「逾期未销假」的申请时禁止提交新申请（01 §18 / §42 补充）：
+        //      逾期不是只挂个红标 —— 不处理完旧账（销假 / 续假 / 人工核验）不许再开新假。
+        //      判定口径与 EffectiveStatus.OVERDUE 完全一致：APPROVED + actual_end_time IS NULL + end_time <= now。
+        Long overdue = applicationMapper.selectCount(
+                Wrappers.<LeaveApplication>lambdaQuery()
+                        .eq(LeaveApplication::getStudentId, sp.getId())
+                        .eq(LeaveApplication::getStatus, "APPROVED")
+                        .isNull(LeaveApplication::getActualEndTime)
+                        .le(LeaveApplication::getEndTime, now));
+        if (overdue != null && overdue > 0) {
+            throw new BizException(ErrorCode.ACTION_NOT_ALLOWED,
+                    "你有一条已逾期未销假的请假，请先完成销假（或申请续假）后再提交新申请");
+        }
 
         Long overlap = applicationMapper.selectCount(
                 Wrappers.<LeaveApplication>lambdaQuery()

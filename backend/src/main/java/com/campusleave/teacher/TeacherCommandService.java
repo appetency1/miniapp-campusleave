@@ -286,14 +286,19 @@ public class TeacherCommandService {
         }
 
         // 通过：主申请 → COMPLETED（条件更新，防止学生在此刻自助销假造成双完成）
-        EffectiveStatus es = EffectiveStatus.of(app, now);
+        //
+        // 完成时间取「学生提交核验的时刻」（leave_checkin_log.check_time），不是教师点通过的时刻：
+        // 学生周五回校当场申请核验、辅导员周一才审，按教师时间算会把学生记成逾期两天，
+        // delay_minutes 与逾期统计一起被污染（01 §16）。
+        LocalDateTime completedAt = logRow.getCheckTime() != null ? logRow.getCheckTime() : now;
+        EffectiveStatus es = EffectiveStatus.of(app, completedAt);
         boolean overdue = es == EffectiveStatus.OVERDUE;
-        int delayMinutes = overdue ? (int) Math.max(0, Duration.between(app.getEndTime(), now).toMinutes()) : 0;
+        int delayMinutes = overdue ? (int) Math.max(0, Duration.between(app.getEndTime(), completedAt).toMinutes()) : 0;
 
         int ok = applicationMapper.update(null,
                 Wrappers.<LeaveApplication>lambdaUpdate()
                         .set(LeaveApplication::getStatus, "COMPLETED")
-                        .set(LeaveApplication::getActualEndTime, now)
+                        .set(LeaveApplication::getActualEndTime, completedAt)
                         .set(LeaveApplication::getUpdatedAt, now)
                         .eq(LeaveApplication::getId, app.getId())
                         .eq(LeaveApplication::getStatus, "APPROVED")

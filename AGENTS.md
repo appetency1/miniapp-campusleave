@@ -124,7 +124,7 @@ design/ docs/ outputs/ reviews/ archive/
 
 ## 10. 测试与回归
 
-- 改后端接口 / 字段后必跑：`scripts/e2e_probe.py`（主链路 20 项）、`scripts/e2e_deep.py`（销假/核验/续假 28 项）、`scripts/web_probe.py`（后台 18 项）、`scripts/wx_probe.py`（微信登录 27 项）、`scripts/leave_type_probe.py`（请假类型 31 项，结尾自带 reseed）、`scripts/idempotency_probe.py`（幂等键 11 项，结尾自带 reseed）、`scripts/bugfix_probe.py`（事务回滚/核验门禁/绑定语义/改派/申诉 24 项，含直连 MySQL 造态）；全绿后再跑 `scripts/reseed_demo.py` 恢复演示数据。
+- 改后端接口 / 字段后必跑：`scripts/e2e_probe.py`（主链路 20 项）、`scripts/e2e_deep.py`（销假/核验/续假 28 项）、`scripts/web_probe.py`（后台 18 项）、`scripts/wx_probe.py`（微信登录 27 项）、`scripts/leave_type_probe.py`（请假类型 31 项，结尾自带 reseed）、`scripts/idempotency_probe.py`（幂等键 11 项，结尾自带 reseed）、`scripts/bugfix_probe.py`（事务回滚/核验门禁/绑定语义/改派/申诉/校内上限/逾期禁新假 28 项，含直连 MySQL 造态）；全绿后再跑 `scripts/reseed_demo.py` 恢复演示数据。
 - `wx_probe.py` 依赖后端 dev mock；它自己会清理 `mock_local:probe*` 的绑定与申诉，跑完不需要额外重置。
 - 探针 FAIL 先确认断言（字段名/路径）是否过时，再判代码。已知断言坑：教师详情用 `id`/`effective`，逾期接口 `/teacher/applications/overdue`。
 - 交付前自查：`mvn -q -DskipTests package` 通过 + 探针全绿 + 后端日志无异常堆栈。

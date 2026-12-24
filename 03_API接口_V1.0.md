@@ -533,6 +533,8 @@ POST /api/v1/student/applications
 3. 枚举合法：leaveScene ∈ {OFF_CAMPUS, ON_CAMPUS}，leaveType ∈ {SICK, PERSONAL, OTHER}（否则 40001）
 4. startTime < endTime（40002）
 5. startTime 不早于当前时间（40002，Service 层）
+5.1 ON_CAMPUS 时时长 ≤ `ON_CAMPUS_MAX_HOURS` 小时（system_config，默认 24，40001）
+5.2 本人不存在逾期未销假申请（APPROVED 且 actual_end_time IS NULL 且 end_time ≤ 当前时间，42201）
 6. OFF_CAMPUS 时 destination 必填且至少 2 个字符（40001）；ON_CAMPUS 可空
 7. contactPhone 必填且匹配 ^1[3-9]\d{9}$（40001，前后端同校验）
 8. 与本人有效申请（PENDING / APPROVED）无重叠（40903）
@@ -938,7 +940,7 @@ POST /api/v1/teacher/checkin-logs/{id}/review
 请求：{ "action": "APPROVE" | "REJECT", "comment": "..." }
 ```
 
-- APPROVE：`review_status=APPROVED`、`closed_at=NOW()`；主申请单条 UPDATE → COMPLETED，`actual_end_time` = 核验通过时间；写日志（MANUAL_REVIEW）与通知。
+- APPROVE：`review_status=APPROVED`、`closed_at=NOW()`；主申请单条 UPDATE → COMPLETED，`actual_end_time` = **学生提交核验的时刻**（`leave_checkin_log.check_time`，不是教师点通过的时间）；`overdue_at_completion` / `delay_minutes` 同样按 `check_time` 相对 `end_time` 计算；审核时间只记 `reviewed_at`；写日志（MANUAL_REVIEW）与通知。
 - REJECT：`review_status=REJECTED`、`closed_at=NOW()`；主申请保持 APPROVED（effective_status 仍为 IN_PROGRESS/OVERDUE）；允许学生重新定位或再次申请核验。
 
 错误：42203（已关闭 / 已被自助销假取代 VOID）、40901。

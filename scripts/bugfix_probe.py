@@ -184,6 +184,7 @@ if pid:
     check("拒绝外链 evidenceUrl", b.get("code") != 0, "code=%s msg=%s" % (b.get("code"), b.get("message")))
 
     ev = "/files/2026/12/probe-evidence.jpg"
+    t_req = datetime.now()
     st, b = call("POST", "/student/applications/%s/checkin/manual-review" % pid,
                  {"reason": "已到校门口递了材料", "evidenceUrl": ev}, stu)
     check("带佐证提交人工核验", b.get("code") == 0, "code=%s msg=%s" % (b.get("code"), b.get("message")))
@@ -195,8 +196,24 @@ if pid:
         check("教师核验详情返回 evidenceUrl 且带签名", "sig=" in eu, eu[:70])
         db_ev = sql("SELECT IFNULL(evidence_url,'') FROM leave_checkin_log WHERE id=%s" % lid)[0][0]
         check("evidence_url 已落库", db_ev == ev, db_ev)
-        # 清理：教师通过核验，把申请收尾
+        # 故意拖 2 秒再通过：完成时间应取学生提交核验的时刻，而不是教师点通过的时刻
+        time.sleep(2)
+        t_approve = datetime.now()
         call("POST", "/teacher/checkin-logs/%s/review" % lid, {"action": "APPROVE", "comment": "探针收尾"}, tea)
+        st, b = call("GET", "/student/applications/%s" % pid, None, stu)
+        ae = (b.get("data") or {}).get("actualEndTime") or ""
+        try:
+            ae_dt = datetime.strptime(ae, "%Y-%m-%d %H:%M:%S")
+        except Exception:
+            ae_dt = None
+        if ae_dt:
+            delta_req = abs((ae_dt - t_req).total_seconds())
+            lead = (t_approve - ae_dt).total_seconds()
+            check("核验完成时间取学生提交核验时刻（不是教师通过时刻）",
+                  delta_req <= 3 and lead >= 1.5,
+                  "actual=%s 提交=%s 通过=%s" % (ae, t_req.strftime("%H:%M:%S"), t_approve.strftime("%H:%M:%S")))
+        else:
+            check("详情返回 actualEndTime", False, ae)
 else:
     check("测试申请创建成功", False, "id=%s" % pid)
 
@@ -270,6 +287,58 @@ if row:
         sql("DELETE FROM wx_binding WHERE user_id=%s AND openid='%s'" % (uid, openid))
 else:
     check("找到无微信绑定的学生账号", False, "跳过")
+
+# ---------------------------------------------------------------
+# 7. 校内请假单次上限 24 小时
+# ---------------------------------------------------------------
+print("\n--- 7. 校内请假单次上限 ---")
+s = datetime.now() + timedelta(days=1)
+p_on = {
+    "leaveScene": "ON_CAMPUS", "leaveType": "PERSONAL",
+    "startTime": s.strftime("%Y-%m-%d %H:%M:%S"),
+    "endTime": (s + timedelta(hours=25)).strftime("%Y-%m-%d %H:%M:%S"),
+    "reason": "探针-校内超 24 小时", "contactPhone": "13900000001",
+}
+st, b = call("POST", "/student/applications", p_on, stu)
+check("校内请假 25 小时被拒（40001）", b.get("code") == 40001,
+      "code=%s msg=%s" % (b.get("code"), b.get("message")))
+
+p_on_ok = dict(p_on)
+p_on_ok["endTime"] = (s + timedelta(hours=23)).strftime("%Y-%m-%d %H:%M:%S")
+st, b = call("POST", "/student/applications", p_on_ok, stu)
+ok_id = (b.get("data") or {}).get("id")
+check("校内请假 23 小时允许提交", b.get("code") == 0, "code=%s msg=%s" % (b.get("code"), b.get("message")))
+if ok_id:
+    call("POST", "/student/applications/%s/withdraw" % ok_id, {"reason": "探针清理"}, stu)
+
+# ---------------------------------------------------------------
+# 8. 逾期未销假禁止提交新申请
+# ---------------------------------------------------------------
+print("\n--- 8. 逾期未销假禁止新假 ---")
+stu_id = sql("SELECT sp.id FROM student_profile sp JOIN `user` u ON u.id=sp.user_id "
+             "WHERE u.username='2023001001'")[0][0]
+no = "PROBE-OD-%d" % int(time.time())
+sql("INSERT INTO leave_application (application_no, student_id, leave_scene, leave_type, "
+    "start_time, end_time, reason, status, created_at, updated_at) VALUES "
+    "('%s', %s, 'OFF_CAMPUS', 'PERSONAL', DATE_SUB(NOW(), INTERVAL 2 DAY), "
+    "DATE_SUB(NOW(), INTERVAL 1 DAY), '探针-制造逾期', 'APPROVED', NOW(), NOW())" % (no, stu_id))
+od_id = sql("SELECT id FROM leave_application WHERE application_no='%s'" % no)[0][0]
+try:
+    s2 = datetime.now() + timedelta(days=2)
+    p_new = {
+        "leaveScene": "OFF_CAMPUS", "leaveType": "PERSONAL",
+        "startTime": s2.strftime("%Y-%m-%d %H:%M:%S"),
+        "endTime": (s2 + timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S"),
+        "reason": "探针-逾期期间提交新假", "destination": "湖北省武汉市",
+        "contactPhone": "13900000001",
+    }
+    st, b = call("POST", "/student/applications", p_new, stu)
+    msg = b.get("message") or ""
+    check("存在逾期未销假申请时提交新假被拒（42201）",
+          b.get("code") == 42201 and "逾期" in msg,
+          "code=%s msg=%s" % (b.get("code"), msg))
+finally:
+    sql("DELETE FROM leave_application WHERE id=%s" % od_id)
 
 # ---------------------------------------------------------------
 passed = sum(1 for ok, _, _ in results if ok)
