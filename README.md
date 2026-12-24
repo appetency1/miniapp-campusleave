@@ -74,11 +74,18 @@ set CAMPUS_JWT_SECRET=至少32字节的随机字符串_请自己换成别的_xxx
 MySQL 8.0.16+，按这个顺序执行（反了会报外键错）：
 
 ```text
-sql/V1.0__schema.sql        建表
-sql/V1.0__seed.sql          系统配置（5 项，含 MOCK_LOCATION）
-sql/V1.1__seed_demo.sql     演示账号（1 管理员 / 2 教师 / 3 学生）+ 班级 + 绑定
-sql/V1.2__reseed_demo.sql   把演示学生的申请重置为固定状态（跑完探针后用）
+sql/V1.0__schema.sql              建表（13 张）
+sql/V1.0__seed.sql                系统配置（5 项，含 MOCK_LOCATION，默认 false）
+sql/V1.1__seed_demo.sql           演示账号（1 管理员 / 2 教师 / 3 学生）+ 班级 + 绑定
+sql/V1.3__wx_binding.sql          微信绑定 / 解绑申诉表
+sql/V1.4__leave_type.sql          请假类型字典表
+sql/V1.5__idempotency.sql         幂等请求记录表（reseed 依赖，必须在 V1.2 之前）
+sql/V1.5__notification_deleted.sql 消息软删除列（一次性 ALTER，只跑一次）
+sql/V1.2__reseed_demo.sql         把演示学生的申请重置为固定状态（**必须最后跑**）
 ```
+
+前 7 个建表/配置脚本是空库初始化；`V1.2__reseed_demo.sql` 是演示重置，
+脚本开头会检查 `idempotency_record` 是否存在，缺表直接中止，不会先删数据。
 
 想造"看起来有数据量"的背景数据，再跑 `python scripts/seed_bulk.py`
 （25 个学生 / 4 个班 / 120 条申请，只碰学号 `2024` 段；**答辩演示前建议不跑**，会拉偏统计）。
@@ -129,10 +136,14 @@ CampusLeave/
 │  └─ utils/                      request / auth / format / config / server
 │
 ├─ sql/
-│  ├─ V1.0__schema.sql            建表脚本
+│  ├─ V1.0__schema.sql            建表脚本（13 张）
 │  ├─ V1.0__seed.sql              系统配置种子
 │  ├─ V1.1__seed_demo.sql         演示账号 + 申请（密码 123456）
-│  └─ V1.2__reseed_demo.sql       答辩前重置演示数据
+│  ├─ V1.3__wx_binding.sql        微信绑定 / 申诉
+│  ├─ V1.4__leave_type.sql        请假类型字典
+│  ├─ V1.5__idempotency.sql       幂等请求记录（reseed 前置）
+│  ├─ V1.5__notification_deleted.sql 消息软删除
+│  └─ V1.2__reseed_demo.sql       答辩前重置演示数据（最后跑）
 │
 ├─ scripts/                       开发期工具（非运行时依赖）
 │  ├─ gen-tabbar-icons.js         生成 tabBar 内联 SVG 图标

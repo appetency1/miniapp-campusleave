@@ -151,6 +151,17 @@ public class AdminController {
         return Result.ok();
     }
 
+    /** 原子改派辅导员：同事务内查旧并换成新老师（无旧绑定时直接新建）。 */
+    @PostMapping("/classes/{classId}/counselor")
+    public Result<Map<String, Object>> assignCounselor(@PathVariable Long classId,
+                                                       @RequestBody Map<String, Object> body) {
+        CurrentUser.requireRole("ADMIN");
+        Object tid = body == null ? null : body.get("teacherId");
+        if (tid == null) throw new com.campusleave.common.BizException(
+                com.campusleave.common.ErrorCode.BAD_PARAM, "teacherId 必填");
+        return Result.ok(service.assignCounselor(classId, Long.valueOf(String.valueOf(tid))));
+    }
+
     // ---------------- 7.4 系统配置 ----------------
 
     @GetMapping("/configs")

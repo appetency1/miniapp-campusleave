@@ -549,6 +549,8 @@
     if (pollTimer) return;
     if (ADMIN.api.role() !== 'TEACHER') return;   // 管理端只读，不轮询
     pollTimer = setInterval(function () {
+      // 账号被登出 / 换角色后残留的定时器自己停掉，别继续拿空 token 打接口
+      if (!ADMIN.api.token() || ADMIN.api.role() !== 'TEACHER') { stopPolling(); return; }
       ADMIN.api.get('/teacher/badges').then(function (b) {
         if (!b) return;
         var prev = lastBadge;
@@ -585,6 +587,12 @@
         }
       }).catch(function () { /* 网络抖动忽略 */ });
     }, 5000);
+  }
+
+  /** 停轮询并清掉上一轮的角标基线（换账号后不会拿旧 pending/unread 做差） */
+  function stopPolling() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    lastBadge = null;
   }
 
   /* ---------------- 顶栏 ---------------- */
@@ -736,6 +744,24 @@
   }
 
   /* ---------------- 登录态 ---------------- */
+  /** 清登录态与内存数据（手动退出 / 401 共用） */
+  function resetSession() {
+    stopPolling();
+    state.loggedIn = false;
+    state.scope = 'all';
+    state.decided = {};
+    state.reviewed = {};
+    state.unread = 0;
+    ADMIN.api.setToken('');
+    ADMIN.api.setRole('');
+    if (ADMIN.api.resetStore) ADMIN.api.resetStore();
+  }
+
+  /** 401 被踢下线：api.js 清 token 后回调这里，把轮询和旧账号数据一并清掉 */
+  ADMIN.onUnauthorized = function () {
+    resetSession();
+  };
+
   function enterApp() {
     state.loggedIn = true;
     document.body.dataset.role = 'app';
@@ -743,14 +769,15 @@
     if (root) root.innerHTML = '';
     renderNav();
     renderTop();
+    // 手动登录之前 startPolling 只在 startRouter 里调过一次，那时还没登录、
+    // role() 为空直接 return 了 —— 登录后必须在这里再启动一次，否则角标永远不动。
+    startPolling();
     // 按角色落到各自首页：管理员没有"工作台"，直接进账号管理
     router.go(ADMIN.api.role() === 'ADMIN' ? '/admin/home' : '/workbench');
   }
 
   function logout() {
-    state.loggedIn = false;
-    ADMIN.api.setToken('');
-    ADMIN.api.setRole('');
+    resetSession();
     document.body.dataset.role = 'guest';
     document.getElementById('nav').innerHTML = '';
     document.getElementById('topRight').innerHTML = '';

@@ -14,7 +14,7 @@
  *      42202 → 显示"不在校区范围内" + 距离 → 可重新定位 / 申请人工核验
  *   4. 申请核验走 POST /checkin/manual-review
  */
-const { get, post } = require('../../../utils/request')
+const { get, post, upload } = require('../../../utils/request')
 const { getToken } = require('../../../utils/auth')
 const F = require('../../../utils/format')
 
@@ -41,6 +41,9 @@ Page({
     /** 人工核验表单 */
     reviewMode: false,
     reviewReason: '',
+    /** 返校佐证照片（可选，上传成功后 { fileUrl, fileName }） */
+    reviewEvidence: null,
+    evidenceUploading: false,
 
     /** 后端下发的校园中心与半径 */
     center: null,
@@ -217,23 +220,66 @@ Page({
   },
 
   cancelReview() {
-    this.setData({ reviewMode: false, reviewReason: '' })
+    this.setData({ reviewMode: false, reviewReason: '', reviewEvidence: null })
+  },
+
+  /** 选一张返校佐证照片（可选）：上传拿到 /files/ 相对地址，提交核验时一起带给后端 */
+  onPickEvidence() {
+    if (this.data.evidenceUploading) return
+    wx.chooseMedia({
+      count: 1,
+      mediaType: ['image'],
+      sizeType: ['compressed'],
+      success: async (res) => {
+        const f = res.tempFiles && res.tempFiles[0]
+        if (!f) return
+        if (f.size && f.size > 10 * 1024 * 1024) {
+          wx.showToast({ title: '照片不能超过 10MB', icon: 'none' })
+          return
+        }
+        this.setData({ evidenceUploading: true })
+        try {
+          const r = await upload(f.tempFilePath, { bizType: 'MATERIAL' })
+          this.setData({ reviewEvidence: { fileUrl: r.fileUrl, fileName: r.fileName || '佐证照片' } })
+        } catch (e) {
+          wx.showToast({ title: e.message || '上传失败', icon: 'none' })
+        } finally {
+          this.setData({ evidenceUploading: false })
+        }
+      }
+    })
+  },
+
+  onRemoveEvidence() {
+    this.setData({ reviewEvidence: null })
   },
 
   async submitReview() {
+    if (this.data.evidenceUploading) {
+      wx.showToast({ title: '佐证照片还在上传', icon: 'none' })
+      return
+    }
+    if (this._submittingReview) return
     const reason = (this.data.reviewReason || '').trim()
     if (reason.length < 5) {
       wx.showToast({ title: '请至少写 5 个字的说明', icon: 'none' })
       return
     }
+    this._submittingReview = true
     try {
-      await post('/student/applications/' + this.data.appId + '/checkin/manual-review', { reason })
+      const body = { reason }
+      if (this.data.reviewEvidence && this.data.reviewEvidence.fileUrl) {
+        body.evidenceUrl = this.data.reviewEvidence.fileUrl
+      }
+      await post('/student/applications/' + this.data.appId + '/checkin/manual-review', body)
       wx.showToast({ title: '已提交，等待辅导员核验', icon: 'success' })
       setTimeout(() => {
         wx.switchTab({ url: '/pages/student/home/home' })
       }, 900)
     } catch (e) {
       wx.showToast({ title: e.message || '提交失败', icon: 'none' })
+    } finally {
+      this._submittingReview = false
     }
   },
 

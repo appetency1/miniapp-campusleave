@@ -33,6 +33,20 @@ SET NAMES utf8mb4;
 SET time_zone = '+08:00';
 
 -- -------------------------------------------------------------
+-- 前置检查：V1.5 幂等表必须已存在（本脚本末尾要 DELETE idempotency_record）。
+-- 缺表就在这里用一条不存在的表查询直接报错中止，避免"先删数据、后报错"。
+-- 若报错：按 README 顺序先执行 V1.3 / V1.4 / V1.5__idempotency.sql / V1.5__notification_deleted.sql。
+-- -------------------------------------------------------------
+SET @__has_idem := (SELECT COUNT(*) FROM information_schema.tables
+                    WHERE table_schema = DATABASE() AND table_name = 'idempotency_record');
+SET @__guard_sql := IF(@__has_idem = 0,
+    'SELECT * FROM __missing_dependency_run_V1_5__idempotency_first__',
+    'SELECT 1');
+PREPARE __guard FROM @__guard_sql;
+EXECUTE __guard;
+DEALLOCATE PREPARE __guard;
+
+-- -------------------------------------------------------------
 -- 0. 取学生 / 教师 id
 -- -------------------------------------------------------------
 SET @stu1 := (SELECT sp.id FROM student_profile sp JOIN `user` u ON u.id = sp.user_id

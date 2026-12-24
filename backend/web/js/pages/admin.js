@@ -1046,9 +1046,8 @@
     var classes = (STORE.admin.classes || []).filter(function (c) { return c.status === 'ACTIVE'; });
     var state = { kw: '' };
 
-    /* 注意：teacher-classes 的 teacherId 是 teacher_profile.id，
-       users 列表的 id 是 user.id，两者不是一套主键，不能直接比。
-       用工号（teacher_no，唯一）对齐最稳。 */
+    /* 注意：/admin/teacher-classes 的 teacherId 已统一为 user.id（与 /admin/users 同一套主键）。
+       这里仍按工号对齐绑定关系，不依赖主键语义，两种后端版本都能正常显示。 */
     function classesOf(u) {
       if (!u.teacherNo) return [];
       return bindings.filter(function (b) { return b.teacherNo === u.teacherNo; });
@@ -1180,15 +1179,12 @@
       }
     ], '确认改派', function (v) {
       if (!v.teacherId) throw new Error('请选择教师');
-      // teacherId 要用 teacher_profile.id，不能直接用 user.id；
-      // 后端 POST 接受的是 user.id，这里直接传 u.id
-      var doPost = function () {
-        return api.post('/admin/teacher-classes', {
-          teacherId: Number(v.teacherId), classId: cls.id
-        });
-      };
-      var chain = current ? api.del('/admin/teacher-classes/' + current.id).then(doPost) : doPost();
-      return act(chain, '已改派');
+      // 走原子的改派接口：同一个事务里查旧绑定并换成新老师（选原辅导员时无操作返回），
+      // 不再「先 DELETE 再 POST」—— 后一步失败会让整个班没有辅导员、学生全提不了假。
+      // teacherId 统一是 user.id（与 /admin/users、/admin/teacher-classes 一致）。
+      return act(api.post('/admin/classes/' + cls.id + '/counselor', {
+        teacherId: Number(v.teacherId)
+      }), '已改派');
     });
   }
 

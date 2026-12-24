@@ -58,6 +58,13 @@
       <textarea class="review__in" value="{{reviewReason}}" maxlength="100"
                 placeholder="如：定位漂移，人已到校门口"
                 placeholder-class="ph" bindinput="onReviewInput" />
+      <view class="review__ev">
+        <text wx:if="{{!reviewEvidence}}" class="link-btn" bindtap="onPickEvidence">{{evidenceUploading ? '上传中…' : '添加返校佐证照片（可选）'}}</text>
+        <view wx:else class="review__ev-row">
+          <text class="review__ev-name">{{reviewEvidence.fileName}}</text>
+          <text class="link-btn" bindtap="onRemoveEvidence">移除</text>
+        </view>
+      </view>
       <view class="review__acts">
         <text class="link-btn" bindtap="cancelReview">取消</text>
         <text class="link-btn link-btn--primary" bindtap="submitReview">提交核验申请</text>

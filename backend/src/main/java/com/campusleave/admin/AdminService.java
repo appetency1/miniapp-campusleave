@@ -327,7 +327,13 @@ public class AdminService {
 
     public List<Map<String, Object>> teacherClasses(Long teacherId, Long classId) {
         var q = Wrappers.<TeacherClass>lambdaQuery();
-        if (teacherId != null) q.eq(TeacherClass::getTeacherId, teacherId);
+        if (teacherId != null) {
+            // 对外统一用 user.id；teacher_class.teacher_id 存的是 teacher_profile.id，这里换算
+            TeacherProfile tp = teacherMapper.selectOne(
+                    Wrappers.<TeacherProfile>lambdaQuery().eq(TeacherProfile::getUserId, teacherId));
+            if (tp == null) return List.of();
+            q.eq(TeacherClass::getTeacherId, tp.getId());
+        }
         if (classId != null) q.eq(TeacherClass::getClassId, classId);
 
         List<TeacherClass> list = teacherClassMapper.selectList(q);
@@ -349,7 +355,10 @@ public class AdminService {
             ClassInfo c = clsMap.get(tc.getClassId());
             Map<String, Object> r = new LinkedHashMap<>();
             r.put("id", tc.getId());
-            r.put("teacherId", tc.getTeacherId());
+            // 对外 teacherId 一律是 user.id（与 /admin/users、绑定/改派入参同一套主键），
+            // 不再暴露 teacher_profile.id —— 曾经 GET 返 profile.id、POST 收 user.id，
+            // 两类 id 都是小整数，撞号时会静默绑错人。
+            r.put("teacherId", tp == null ? null : tp.getUserId());
             r.put("teacherName", u == null ? "" : u.getRealName());
             r.put("teacherNo", tp == null ? "" : tp.getTeacherNo());
             r.put("classId", tc.getClassId());
@@ -369,19 +378,15 @@ public class AdminService {
         Long classId = Long.valueOf(String.valueOf(cid));
 
         /*
-         * teacherId 的语义是 **user.id**（前端下拉来自 /admin/users，给的是用户主键），
-         * 但 teacher_class.teacher_id 存的是 teacher_profile.id —— 必须在这里换算。
+         * teacherId 的语义统一是 **user.id**（与 GET /admin/teacher-classes 返回值、
+         * 前端下拉来自 /admin/users 的主键一致）。teacher_class.teacher_id 存的是
+         * teacher_profile.id，只在这里换算一次。
          *
-         * 之前直接 selectById(teacherId) 当 profile.id 用：演示数据里张老师是
-         * user.id=2 / profile.id=1，于是"选张老师"会绑到 profile.id=2（王老师），
-         * 接口还返回成功，页面提示"已改派" —— 典型的静默绑错人。
+         * 不再兼容「直接传 teacher_profile.id」：两类 id 都是小整数，兜底猜测会在
+         * 撞号时把 A 老师绑成 B 老师（GET 返回 profile.id，调用方拿它回传就中招）。
          */
         TeacherProfile tp = teacherMapper.selectOne(
                 Wrappers.<TeacherProfile>lambdaQuery().eq(TeacherProfile::getUserId, teacherId));
-        if (tp == null) {
-            // 兼容老调用/脚本：直接给了 teacher_profile.id 也认
-            tp = teacherMapper.selectById(teacherId);
-        }
         if (tp == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "教师不存在");
         }
@@ -407,6 +412,45 @@ public class AdminService {
         TeacherClass tc = teacherClassMapper.selectById(id);
         if (tc == null) throw new BizException(ErrorCode.NOT_FOUND, "绑定关系不存在");
         teacherClassMapper.deleteById(id);
+    }
+
+    /**
+     * 改派辅导员（原子）：一个班级有且仅有一个辅导员（class_id 唯一键）。
+     *
+     * <p>在同一个事务里完成「查旧 → 换人 / 新建」，不会出现前端「先 DELETE 再 POST
+     * 失败 → 班级没有辅导员、学生全部提不了假」的中间态。选的还是原辅导员则无操作返回。
+     *
+     * @param teacherId user.id（与 /admin/users、/admin/teacher-classes 同一语义）
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> assignCounselor(Long classId, Long teacherId) {
+        TeacherProfile tp = teacherMapper.selectOne(
+                Wrappers.<TeacherProfile>lambdaQuery().eq(TeacherProfile::getUserId, teacherId));
+        if (tp == null) throw new BizException(ErrorCode.NOT_FOUND, "教师不存在");
+        if (classMapper.selectById(classId) == null) throw new BizException(ErrorCode.NOT_FOUND, "班级不存在");
+
+        TeacherClass cur = teacherClassMapper.selectOne(
+                Wrappers.<TeacherClass>lambdaQuery()
+                        .eq(TeacherClass::getClassId, classId)
+                        .last("FOR UPDATE"));
+        LocalDateTime now = LocalDateTime.now();
+        if (cur == null) {
+            TeacherClass tc = new TeacherClass();
+            tc.setTeacherId(tp.getId());
+            tc.setClassId(classId);
+            tc.setCreatedAt(now);
+            teacherClassMapper.insert(tc);
+            return Map.of("id", tc.getId(), "changed", true);
+        }
+        if (cur.getTeacherId().equals(tp.getId())) {
+            return Map.of("id", cur.getId(), "changed", false);
+        }
+        teacherClassMapper.update(null,
+                Wrappers.<TeacherClass>lambdaUpdate()
+                        .set(TeacherClass::getTeacherId, tp.getId())
+                        .set(TeacherClass::getCreatedAt, now)
+                        .eq(TeacherClass::getId, cur.getId()));
+        return Map.of("id", cur.getId(), "changed", true);
     }
 
     // ==================== 7.4 系统配置 ====================
@@ -896,8 +940,12 @@ public class AdminService {
             throw new BizException(ErrorCode.WX_ALREADY_BOUND, "申诉人的新微信已绑定其他学号");
         }
 
-        wxBindingMapper.delete(Wrappers.<WxBinding>lambdaQuery().eq(WxBinding::getUserId, r.getUserId()));
+        // 新微信没被任何账号占用时才需要「删旧绑 → 建新绑」；
+        // occupied 就是本人时说明该学号已经绑在这个新微信上，只改申诉状态。
+        // 以前先 delete 再在 occupied != null 时跳过 insert，申诉通过了学生却变成
+        // 无绑定 —— 等于审批把学生关在门外。
         if (occupied == null) {
+            wxBindingMapper.delete(Wrappers.<WxBinding>lambdaQuery().eq(WxBinding::getUserId, r.getUserId()));
             WxBinding b = new WxBinding();
             b.setUserId(r.getUserId());
             b.setOpenid(r.getNewOpenid());
@@ -923,16 +971,30 @@ public class AdminService {
         if (n == 0) throw new BizException(ErrorCode.NOT_FOUND, "该账号未绑定微信");
     }
 
-    /** 写审核痕迹：状态 + 审核人 + 时间 + 意见（意见截 200 字，与字段长度一致） */
+    /**
+     * 写审核痕迹：状态 + 审核人 + 时间 + 意见（意见截 200 字，与字段长度一致）。
+     *
+     * <p>必须是条件更新 {@code WHERE id=? AND status='PENDING'}：两个管理员同时点
+     * 「通过」和「驳回」时，只有先到的那条能命中，后到的 rows=0 抛冲突并回滚，
+     * 不会出现「reviewer_id 是 A、status 是 B 批的」这种自相矛盾。
+     */
     private void markAppeal(WxUnbindRequest r, String status, String note) {
-        r.setStatus(status);
-        r.setReviewerId(CurrentUser.require().getUserId());
-        r.setReviewedAt(LocalDateTime.now());
+        String t = null;
         if (note != null && !note.isBlank()) {
-            String t = note.trim();
-            r.setReviewNote(t.length() > 200 ? t.substring(0, 200) : t);
+            t = note.trim();
+            if (t.length() > 200) t = t.substring(0, 200);
         }
-        wxAppealMapper.updateById(r);
+        int rows = wxAppealMapper.update(null,
+                Wrappers.<WxUnbindRequest>lambdaUpdate()
+                        .set(WxUnbindRequest::getStatus, status)
+                        .set(WxUnbindRequest::getReviewerId, CurrentUser.require().getUserId())
+                        .set(WxUnbindRequest::getReviewedAt, LocalDateTime.now())
+                        .set(t != null, WxUnbindRequest::getReviewNote, t)
+                        .eq(WxUnbindRequest::getId, r.getId())
+                        .eq(WxUnbindRequest::getStatus, "PENDING"));
+        if (rows != 1) {
+            throw new BizException(ErrorCode.STATUS_CONFLICT, "该申诉已被处理，请刷新");
+        }
     }
 
     // ==================== 7.8 请假类型管理（V1.4） ====================

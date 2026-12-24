@@ -208,6 +208,7 @@ Token 有效期：7 天（毕设简化，不做 refresh token）
 | 66 | DELETE | /admin/leave-types/{id} | 管理员 | 删除未被引用的请假类型 |
 | 67 | DELETE | /student/messages/{id} | 学生 | 删除消息（软删除，V1.5） |
 | 68 | POST | /student/messages/{id}/unread | 学生 | 标为未读（V1.5） |
+| 69 | POST | /admin/classes/{classId}/counselor | 管理员 | 原子改派辅导员（V1.6） |
 
 ---
 
@@ -677,7 +678,7 @@ distance = Haversine(点, 校园中心)
 
 ```text
 POST /api/v1/student/applications/{id}/checkin/manual-review
-权限：本人；前置：本申请存在 GPS FAILED 记录，且当前无 PENDING_REVIEW 记录
+权限：本人；前置：effective_status ∈ {IN_PROGRESS, OVERDUE}（待开始 / 待审批 / 已完成 / 已撤回一律 42204），且本申请存在 GPS FAILED 记录，且当前无 PENDING_REVIEW 记录（申请行加 FOR UPDATE，并发只产生一条）
 ```
 
 请求：
@@ -694,7 +695,7 @@ POST /api/v1/student/applications/{id}/checkin/manual-review
 
 错误：42203（无 GPS 失败记录 / 已有待审核验）、40901。
 
-> 实现：新建一条 `leave_checkin_log`（`check_type=MANUAL_REVIEW`、`check_result=FAILED`、`review_status=PENDING_REVIEW`、`distance_m` 复制最近一条 GPS FAILED 的距离），**不改写原 GPS 记录**（配合《开发方案 V1.0》D-01，符合 02 §12.3 矩阵）。学生每次申请核验留一条独立记录，"驳回后再次申请"天然成立。
+> 实现：新建一条 `leave_checkin_log`（`check_type=MANUAL_REVIEW`、`check_result=FAILED`、`review_status=PENDING_REVIEW`、`distance_m` 复制最近一条 GPS FAILED 的距离、`evidence_url` 保存请求里的 `evidenceUrl`），**不改写原 GPS 记录**（配合《开发方案 V1.0》D-01，符合 02 §12.3 矩阵）。`evidenceUrl` 只收本站上传接口返回的相对路径（以 `/files/` 开头，≤500 字符），可为空；教师核验详情里以签名 URL 返回 `evidenceUrl`。学生每次申请核验留一条独立记录，"驳回后再次申请"天然成立。
 
 ### 5.10 申请续假
 
@@ -900,7 +901,7 @@ POST /api/v1/teacher/extensions/{id}/approve
 6. 写日志（EXTENSION_APPROVE）与通知
 ```
 
-错误：40901、40902、40903、42201（主申请已 COMPLETED → 续假自动 WITHDRAWN 并返回 40901）。
+错误：40901、40902、40903、42201（主申请已 COMPLETED → 续假自动 WITHDRAWN 并返回 40901；**WITHDRAWN 在独立事务里先提交，不会随 40901 回滚**）。
 
 ### 6.8 续假驳回
 
@@ -942,7 +943,7 @@ POST /api/v1/teacher/checkin-logs/{id}/review
 
 错误：42203（已关闭 / 已被自助销假取代 VOID）、40901。
 
-> 若主申请此时已 COMPLETED（学生自助销假成功），系统将该记录置 `VOID` 并返回 42203，不允许重复审批。
+> 若主申请此时已 COMPLETED（学生自助销假成功），系统将该记录置 `VOID`（`close_reason=SUPERSEDED_BY_SELF_CHECKIN`、`closed_at=NOW()`）并返回 42203，不允许重复审批。**VOID 同样独立提交，不回滚**。
 > 核验 APPROVE 时，与销假一致，需执行：① 自动撤回 PENDING 续假；② 写 `overdue_at_completion` / `delay_minutes` 快照（完成时已逾期则记 1 与分钟数）。
 
 ### 6.12 逾期列表
@@ -1041,10 +1042,13 @@ DELETE /api/v1/admin/classes/{id}   （软删：status=DISABLED；存在 ACTIVE 
 GET    /api/v1/admin/teacher-classes?teacherId=&classId=
 POST   /api/v1/admin/teacher-classes   { "teacherId": 2, "classId": 3 }
 DELETE /api/v1/admin/teacher-classes/{id}
+POST   /api/v1/admin/classes/{classId}/counselor   { "teacherId": 2 }   // 原子改派（新增）
 ```
 
+- `teacherId` **全链路统一是 `user.id`**（与 `/admin/users` 返回的 `id` 同一套主键）；GET 返回值、POST/PUT 入参、查询过滤都按 user.id。`teacher_class.teacher_id` 存 `teacher_profile.id`，只在服务端换算一次。
 - `class_id` 唯一（一个班级只能有一个辅导员），重复绑定 40901。
 - 解绑后该班级学生提交申请会被拒绝（42204），需先重新绑定。
+- **改派**走 `POST /admin/classes/{classId}/counselor`：同一事务内「查旧绑定（FOR UPDATE）→ 换人 / 无旧绑定则新建」，选的是原辅导员时无操作返回 `changed=false`。前端不再「先 DELETE 再 POST」，避免后一步失败留下无辅导员班级。
 
 ### 7.4 系统配置
 

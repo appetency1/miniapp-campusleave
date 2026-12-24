@@ -82,6 +82,8 @@
         if (j && j.code === 0) return j.data;
         if (r.status === 401) {
           setToken('');
+          setRole('');
+          if (ADMIN.onUnauthorized) ADMIN.onUnauthorized();
           if (location.hash.indexOf('#/login') !== 0) location.hash = '#/login';
         }
         throw new Error((j && j.message) || ('请求失败（HTTP ' + r.status + '）'));
@@ -197,6 +199,21 @@
     return role() === 'ADMIN' ? loadAdminStore() : loadTeacherStore();
   }
 
+  /** 退出登录时清空内存数据，避免下一个账号看到上一个账号的列表/待办 */
+  function resetStore() {
+    window.STORE = {
+      role: '',
+      me: { realName: '', username: '' },
+      teacher: { name: '', no: '', department: '', classes: [], classList: [] },
+      workbench: { pendingCount: 0, inProgressCount: 0, abnormalCount: 0, overdueCount: 0, todos: [] },
+      apps: [],
+      extensions: [],
+      students: [],
+      stats: { totalApplications: 0, approved: 0, completed: 0, currentOverdue: 0 },
+      admin: { users: [], classes: [], bindings: [], configs: [], stats: {}, overview: {}, wxAppeals: [] }
+    };
+  }
+
   function setStore(next) {
     next.loadedAt = Date.now();
     window.STORE = next;
@@ -217,6 +234,7 @@
     del: del,
     login: login,
     loadStore: loadStore,
+    resetStore: resetStore,
     refresh: refresh
   };
 })();

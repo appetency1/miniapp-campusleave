@@ -210,6 +210,19 @@
         ui.quote(reasonText, ui.fmtTime(item.checkin.time, 'md') + ' ' + ui.hm(ui.parse(item.checkin.time)) + ' · ' + (CHECK_TYPE[item.checkin.type] || item.checkin.type))
       ]));
 
+      // ②b 返校佐证（学生申请人工核验时可选上传）
+      if (item.checkin.evidenceUrl) {
+        root.appendChild(el('div', { class: 'sec' }, [
+          el('h2', { class: 'sec-title', text: '返校佐证' }),
+          el('a', {
+            class: 'link-btn',
+            attrs: { href: item.checkin.evidenceUrl, target: '_blank', rel: 'noopener' },
+            text: '查看学生上传的佐证照片'
+          }),
+          el('div', { class: 'action-note', style: { padding: '6px 0 0' }, text: '链接 10 分钟内有效，过期请刷新本页重新获取' })
+        ]));
+      }
+
       // ③ 历史定位记录
       var rows = app.checkins || [];
       root.appendChild(el('div', { class: 'sec' }, [

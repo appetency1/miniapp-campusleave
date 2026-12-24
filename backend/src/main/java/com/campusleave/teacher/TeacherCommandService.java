@@ -47,6 +47,12 @@ public class TeacherCommandService {
     /** 请假类型字典（V1.4：通知文案里的类型名走 leave_type 表） */
     private final LeaveTypeService leaveTypeService;
     private final UserMapper userMapper;
+    /**
+     * 编程式事务：用于「正常结果要抛异常提示、但状态变更必须落库」的方法
+     * （续假自动撤回、核验记录作废）。这些方法本身不能再挂 @Transactional，
+     * 否则异常会把刚刚写入的状态一起回滚。
+     */
+    private final org.springframework.transaction.support.TransactionTemplate transactionTemplate;
 
     // ==================== 6.4 批准 ====================
 
@@ -105,11 +111,19 @@ public class TeacherCommandService {
 
     // ==================== 6.7 续假批准 ====================
 
-    @Transactional(rollbackFor = Exception.class)
+    /**
+     * 续假批准。
+     *
+     * <p><b>为什么方法上不挂 @Transactional</b>：原实现整体一个事务，遇到
+     * 「主申请已销假」时先 UPDATE 成 WITHDRAWN 再抛 BizException —— 异常把刚写的
+     * 状态一起回滚，续假永远停在 PENDING，教师反复点、待办一直挂着。
+     * 现在拆开：自动撤回的 UPDATE 走独立事务先提交，再抛提示异常；
+     * 正常批准（重叠复查 + 续假条件更新 + 主申请延长 + 日志 + 通知）整段放进
+     * transactionTemplate，仍然是一张事务，任一步失败全回滚。
+     */
     public void approveExtension(Long extensionId, String comment) {
         LeaveExtension ext = extensionMapper.selectById(extensionId);
         if (ext == null) throw new BizException(ErrorCode.NOT_FOUND, "续假申请不存在");
-
         LeaveApplication app = applicationMapper.selectById(ext.getApplicationId());
         if (app == null) throw new BizException(ErrorCode.NOT_FOUND, "原申请不存在");
         scope.assertStudentInScope(app.getStudentId());
@@ -119,42 +133,44 @@ public class TeacherCommandService {
         }
         if (!"APPROVED".equals(app.getStatus()) || app.getActualEndTime() != null) {
             // 主申请已销假 → 续假自动作废，避免"假都销了还在批续假"
-            extensionMapper.update(null,
+            transactionTemplate.executeWithoutResult(s -> extensionMapper.update(null,
                     Wrappers.<LeaveExtension>lambdaUpdate()
                             .set(LeaveExtension::getStatus, "WITHDRAWN")
                             .set(LeaveExtension::getWithdrawReason, "原申请已完成，续假自动撤回")
                             .set(LeaveExtension::getWithdrawnAt, LocalDateTime.now())
                             .eq(LeaveExtension::getId, extensionId)
-                            .eq(LeaveExtension::getStatus, "PENDING"));
+                            .eq(LeaveExtension::getStatus, "PENDING")));
             throw new BizException(ErrorCode.STATUS_CONFLICT, "原申请已完成，该续假已自动撤回");
         }
 
-        // 复查延长后是否与该学生的其他有效申请重叠（03 §6.7 第 3 步）
-        assertNoOverlap(app, ext.getRequestedEndTime());
+        transactionTemplate.executeWithoutResult(s -> {
+            // 复查延长后是否与该学生的其他有效申请重叠（03 §6.7 第 3 步）
+            assertNoOverlap(app, ext.getRequestedEndTime());
 
-        LocalDateTime now = LocalDateTime.now();
-        int rows = extensionMapper.update(null,
-                Wrappers.<LeaveExtension>lambdaUpdate()
-                        .set(LeaveExtension::getStatus, "APPROVED")
-                        .set(LeaveExtension::getReviewerId, CurrentUser.requireUserId())
-                        .set(LeaveExtension::getReviewedAt, now)
-                        .set(LeaveExtension::getReviewComment, blankTo(comment, "同意延长"))
-                        .eq(LeaveExtension::getId, extensionId)
-                        .eq(LeaveExtension::getStatus, "PENDING"));
-        if (rows != 1) {
-            throw new BizException(ErrorCode.STATUS_CONFLICT, "该续假已被处理，请刷新");
-        }
+            LocalDateTime now = LocalDateTime.now();
+            int rows = extensionMapper.update(null,
+                    Wrappers.<LeaveExtension>lambdaUpdate()
+                            .set(LeaveExtension::getStatus, "APPROVED")
+                            .set(LeaveExtension::getReviewerId, CurrentUser.requireUserId())
+                            .set(LeaveExtension::getReviewedAt, now)
+                            .set(LeaveExtension::getReviewComment, blankTo(comment, "同意延长"))
+                            .eq(LeaveExtension::getId, extensionId)
+                            .eq(LeaveExtension::getStatus, "PENDING"));
+            if (rows != 1) {
+                throw new BizException(ErrorCode.STATUS_CONFLICT, "该续假已被处理，请刷新");
+            }
 
-        applicationMapper.update(null,
-                Wrappers.<LeaveApplication>lambdaUpdate()
-                        .set(LeaveApplication::getEndTime, ext.getRequestedEndTime())
-                        .set(LeaveApplication::getUpdatedAt, now)
-                        .eq(LeaveApplication::getId, app.getId()));
+            applicationMapper.update(null,
+                    Wrappers.<LeaveApplication>lambdaUpdate()
+                            .set(LeaveApplication::getEndTime, ext.getRequestedEndTime())
+                            .set(LeaveApplication::getUpdatedAt, now)
+                            .eq(LeaveApplication::getId, app.getId()));
 
-        log(app.getId(), extensionId, "EXTENSION_APPROVE", "PENDING", "APPROVED",
-                blankTo(comment, "同意延长"));
-        notificationService.notifyStudent(app.getStudentId(), "EXTENSION_APPROVED", "续假已通过",
-                "请假结束时间延长至 " + ext.getRequestedEndTime().format(DT), app.getId());
+            log(app.getId(), extensionId, "EXTENSION_APPROVE", "PENDING", "APPROVED",
+                    blankTo(comment, "同意延长"));
+            notificationService.notifyStudent(app.getStudentId(), "EXTENSION_APPROVED", "续假已通过",
+                    "请假结束时间延长至 " + ext.getRequestedEndTime().format(DT), app.getId());
+        });
     }
 
     // ==================== 6.8 续假驳回 ====================
@@ -199,7 +215,17 @@ public class TeacherCommandService {
      * <p>APPROVE 的语义是"学生确实回校了，只是定位没打准"，所以直接把主申请完成；
      * REJECT 的语义是"还不能算回校"，主申请保持 APPROVED，学生可以重新定位或再申请核验。
      */
-    @Transactional(rollbackFor = Exception.class)
+    /**
+     * 人工核验。
+     *
+     * <p>APPROVE 的语义是"学生确实回校了，只是定位没打准"，所以直接把主申请完成；
+     * REJECT 的语义是"还不能算回校"，主申请保持 APPROVED，学生可以重新定位或再申请核验。
+     *
+     * <p><b>为什么方法上不挂 @Transactional</b>：原实现在「主申请已被自助销假」时
+     * 先把核验记录置 VOID 再抛 BizException，异常把 VOID 一起回滚 —— 记录永远停在
+     * PENDING_REVIEW，教师待核验列表刷不掉。现在写库整段放进 transactionTemplate，
+     * 「已作废」作为正常结果返回 false，再由外层抛提示异常。
+     */
     public void reviewCheckin(Long checkinId, String action, String comment) {
         LeaveCheckinLog logRow = checkinLogMapper.selectById(checkinId);
         if (logRow == null) throw new BizException(ErrorCode.NOT_FOUND, "核验记录不存在");
@@ -214,12 +240,27 @@ public class TeacherCommandService {
         }
 
         // 枚举必须显式校验：之前用 "APPROVE".equalsIgnoreCase(action) 判断，
-        // action 传 null 或拼错（如 approved:true）会静默走「驳回」分支 —— 
+        // action 传 null 或拼错（如 approved:true）会静默走「驳回」分支 ——
         // 教师点"通过"却把学生判成未通过，且接口仍返回 200。
         if (!"APPROVE".equalsIgnoreCase(action) && !"REJECT".equalsIgnoreCase(action)) {
             throw new BizException(ErrorCode.BAD_PARAM, "核验动作只能是 APPROVE 或 REJECT");
         }
         boolean approve = "APPROVE".equalsIgnoreCase(action);
+
+        Boolean done = transactionTemplate.execute(s -> doReviewCheckin(logRow, app, approve, comment));
+        if (!Boolean.TRUE.equals(done)) {
+            throw new BizException(ErrorCode.CHECKIN_NOT_PROCESSABLE,
+                    "该申请已完成销假，本条核验记录已作废");
+        }
+    }
+
+    /**
+     * reviewCheckin 的事务体。返回 false 表示「主申请已被自助销假，本记录已作废」——
+     * 作废是正常业务结果，必须提交后再由调用方抛提示，不能在这里抛异常回滚。
+     */
+    private boolean doReviewCheckin(LeaveCheckinLog logRow, LeaveApplication app,
+                                    boolean approve, String comment) {
+        Long checkinId = logRow.getId();
         LocalDateTime now = LocalDateTime.now();
 
         int rows = checkinLogMapper.update(null,
@@ -241,7 +282,7 @@ public class TeacherCommandService {
                     blankTo(comment, "核验驳回，学生可重新定位"));
             notificationService.notifyStudent(app.getStudentId(), "CHECKIN_RESULT", "销假核验未通过",
                     blankTo(comment, "核验未通过，请重新定位销假或再次申请核验"), app.getId());
-            return;
+            return true;
         }
 
         // 通过：主申请 → COMPLETED（条件更新，防止学生在此刻自助销假造成双完成）
@@ -258,14 +299,16 @@ public class TeacherCommandService {
                         .eq(LeaveApplication::getStatus, "APPROVED")
                         .isNull(LeaveApplication::getActualEndTime));
         if (ok != 1) {
-            // 主申请已经不是 APPROVED（学生刚自助销假）→ 本记录置 VOID
+            // 主申请已经不是 APPROVED（学生刚自助销假）→ 本记录置 VOID 并提交。
+            // ck_checkin_closed 约束要求非 NONE/PENDING_REVIEW 时 closed_at 非空，这里必须补。
             checkinLogMapper.update(null,
                     Wrappers.<LeaveCheckinLog>lambdaUpdate()
                             .set(LeaveCheckinLog::getReviewStatus, "VOID")
                             .set(LeaveCheckinLog::getCloseReason, "SUPERSEDED_BY_SELF_CHECKIN")
-                            .eq(LeaveCheckinLog::getId, checkinId));
-            throw new BizException(ErrorCode.CHECKIN_NOT_PROCESSABLE,
-                    "该申请已完成销假，本条核验记录已作废");
+                            .set(LeaveCheckinLog::getClosedAt, now)
+                            .eq(LeaveCheckinLog::getId, checkinId)
+                            .eq(LeaveCheckinLog::getReviewStatus, "APPROVED"));
+            return false;
         }
 
         // 逾期快照写在通过的这条记录上（01 §4.3 要求完成时记录是否逾期）
@@ -301,6 +344,7 @@ public class TeacherCommandService {
                 blankTo(comment, "人工核验通过" + (overdue ? "（逾期 " + delayMinutes + " 分钟）" : "")));
         notificationService.notifyStudent(app.getStudentId(), "CHECKIN_RESULT", "销假核验通过",
                 "人工核验已通过，本次请假已完成", app.getId());
+        return true;
     }
 
     // ==================== 内部工具 ====================

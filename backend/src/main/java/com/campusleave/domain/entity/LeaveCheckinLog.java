@@ -27,6 +27,7 @@ public class LeaveCheckinLog {
     private String closeReason;     // 关闭原因（被自助销假取代等）
     private LocalDateTime closedAt;
     private BigDecimal distanceM;   // GPS 距离（米），用于展示"距离校区 320 米"
+    private String evidenceUrl;     // 人工核验佐证材料（/files/ 相对路径，可选）
     private Long operatorId;
     private LocalDateTime checkTime;
     private Long reviewerId;

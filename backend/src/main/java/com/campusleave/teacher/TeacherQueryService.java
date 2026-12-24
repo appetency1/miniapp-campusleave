@@ -438,6 +438,8 @@ public class TeacherQueryService {
         x.put("review", c.getReviewStatus());
         x.put("time", c.getCheckTime() == null ? "" : DT.format(c.getCheckTime()));
         x.put("distance", c.getDistanceM());
+        // 佐证材料：存的是 /files/ 相对路径，出参签名成 10 分钟有效的临时 URL
+        x.put("evidenceUrl", c.getEvidenceUrl() == null ? null : fileUrlSigner.sign(c.getEvidenceUrl()));
         x.put("note", checkinNote(c));
         x.put("closedAt", c.getClosedAt() == null ? "" : DT.format(c.getClosedAt()));
         x.put("reviewComment", nz(c.getReviewComment()));

@@ -338,6 +338,7 @@ Page({
 
   /** 提交续假：时间必须晚于原结束时间（后端还会再校验一次） */
   async submitExtension() {
+    if (this._submittingExt) return
     const d = this.data.d
     const t = this.data.extDate + ' ' + this.data.extClock + ':00'
     const target = F.parseTime(t)
@@ -353,16 +354,28 @@ Page({
       return
     }
 
+    // 幂等键按提交内容复用：超时后重试同一份续假不会建两条（后端按 10 分钟缓存回放）
+    const payload = { requestedEndTime: t, reason: this.data.extReason.trim() }
+    const sig = d.applicationId + '|' + JSON.stringify(payload)
+    if (!this._extIdem || this._extIdemSig !== sig) {
+      this._extIdemSig = sig
+      this._extIdem = 'ext-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)
+    }
+
+    this._submittingExt = true
     try {
-      await post('/student/applications/' + d.applicationId + '/extensions', {
-        requestedEndTime: t,
-        reason: this.data.extReason.trim()
+      await post('/student/applications/' + d.applicationId + '/extensions', payload, {
+        header: { 'Idempotency-Key': this._extIdem }
       })
+      this._extIdem = null
+      this._extIdemSig = null
       wx.showToast({ title: '已提交，等待审批', icon: 'success' })
       this.setData({ extVisible: false })
       setTimeout(() => this.load(), 600)
     } catch (e) {
       wx.showToast({ title: e.message || '提交失败', icon: 'none' })
+    } finally {
+      this._submittingExt = false
     }
   },
 

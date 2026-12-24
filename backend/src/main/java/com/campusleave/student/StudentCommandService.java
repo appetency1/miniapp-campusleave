@@ -389,6 +389,32 @@ public class StudentCommandService {
     public Map<String, Object> applyManualReview(Long applicationId, String reason, String evidenceUrl) {
         loadOwned(applicationId);
 
+        // 锁申请行：同一申请并发点两次「申请人工核验」时串行化，否则两个请求
+        // 都能通过下面的 PENDING count 检查、各插一条 PENDING_REVIEW 待办。
+        // 锁序与审批链一致：先锁 leave_application。
+        LeaveApplication app = applicationMapper.selectOne(
+                Wrappers.<LeaveApplication>lambdaQuery()
+                        .eq(LeaveApplication::getId, applicationId)
+                        .last("FOR UPDATE"));
+        if (app == null) throw new BizException(ErrorCode.NOT_FOUND);
+
+        // 状态门禁：只有请假中 / 逾期的申请才需要核验销假。
+        // 以前不校验 —— 待审批、已完成、已撤回的申请都能挂核验待办。
+        EffectiveStatus es = EffectiveStatus.of(app, LocalDateTime.now());
+        if (es != EffectiveStatus.IN_PROGRESS && es != EffectiveStatus.OVERDUE) {
+            throw new BizException(ErrorCode.ACTION_NOT_ALLOWED, "只有请假中或逾期的申请可以申请人工核验");
+        }
+
+        // 返校佐证（可选）：只收本站上传接口返回的相对路径，拒外链；空串按没交处理
+        if (evidenceUrl != null) {
+            evidenceUrl = evidenceUrl.trim();
+            if (evidenceUrl.isEmpty()) {
+                evidenceUrl = null;
+            } else if (!evidenceUrl.startsWith("/files/") || evidenceUrl.length() > 500) {
+                throw new BizException(ErrorCode.BAD_PARAM, "佐证材料地址不合法");
+            }
+        }
+
         // 前置：存在 GPS FAILED 记录
         Long failedCount = checkinLogMapper.selectCount(
                 Wrappers.<LeaveCheckinLog>lambdaQuery()
@@ -422,6 +448,7 @@ public class StudentCommandService {
         logRow.setCheckResult("FAILED");
         logRow.setReviewStatus("PENDING_REVIEW");
         logRow.setDistanceM(lastGps == null ? null : lastGps.getDistanceM());
+        logRow.setEvidenceUrl(evidenceUrl);
         logRow.setOperatorId(CurrentUser.requireUserId());
         logRow.setCheckTime(LocalDateTime.now());
         logRow.setCreatedAt(LocalDateTime.now());

@@ -277,6 +277,7 @@ Page({
       this.setData({ 'err.material': '单个文件不能超过 10MB' })
       return
     }
+    this._pendingUploads = (this._pendingUploads || 0) + 1
     this.setData({ uploading: true, 'err.material': '' })
     try {
       const r = await upload(filePath, { bizType: 'MATERIAL' })
@@ -292,9 +293,14 @@ Page({
         fileSize: r.fileSize,
         mimeType: r.mimeType
       }])
-      this.setData({ materials, uploading: false })
+      this.setData({ materials })
     } catch (e) {
-      this.setData({ uploading: false, 'err.material': e.message || '上传失败' })
+      this.setData({ 'err.material': e.message || '上传失败' })
+    } finally {
+      // 计数减到 0 才恢复空闲：一次选 3 张图是并发的，任一完成就置 false
+      // 会让提交按钮在还有文件没传完时就放行 —— 提交出去的 materials 漏文件。
+      this._pendingUploads = Math.max(0, (this._pendingUploads || 1) - 1)
+      if (this._pendingUploads === 0) this.setData({ uploading: false })
     }
   },
 
@@ -371,8 +377,28 @@ Page({
     return { err, startStr, endStr }
   },
 
+  /**
+   * 幂等键按「请求体内容」生成并缓存：同一份内容重试（超时/网络失败后再点）
+   * 复用同一个 key，后端才能识别出这是重试、返回首次结果；
+   * 内容改了就换新 key，成功后调用处清空。
+   * 以前每次 onSubmit 都新生成 uuid，重试等于新请求 → 撞时间重叠报 40903，
+   * 学生误以为提交失败，其实第一次已经建单成功。
+   */
+  idemKeyFor(payload) {
+    const sig = JSON.stringify(payload)
+    if (!this._idemKey || this._idemSig !== sig) {
+      this._idemSig = sig
+      this._idemKey = uuid()
+    }
+    return this._idemKey
+  },
+
   async onSubmit() {
     if (this.data.submitting) return
+    if ((this._pendingUploads || 0) > 0) {
+      wx.showToast({ title: '材料还在上传，传完再提交', icon: 'none' })
+      return
+    }
 
     const { err, startStr, endStr } = this.validate()
     if (Object.keys(err).length) {
@@ -406,8 +432,11 @@ Page({
       }
 
       const data = await post('/student/applications', payload, {
-        header: { 'Idempotency-Key': uuid() }
+        header: { 'Idempotency-Key': this.idemKeyFor(payload) }
       })
+      // 成功了才丢弃旧键：下一次是新的申请，内容也会不同
+      this._idemKey = null
+      this._idemSig = null
 
       wx.showToast({ title: '已提交，等待审批', icon: 'success' })
       setTimeout(() => {

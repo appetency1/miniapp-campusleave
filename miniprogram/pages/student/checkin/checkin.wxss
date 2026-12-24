@@ -219,3 +219,22 @@
   border: 1rpx solid var(--line-2);
   border-radius: var(--r);
 }
+
+/* 人工核验 · 返校佐证（可选） */
+.review__ev {
+  margin-top: 18rpx;
+}
+.review__ev-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+.review__ev-name {
+  flex: 1;
+  font-size: 26rpx;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
