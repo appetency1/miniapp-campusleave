@@ -508,3 +508,51 @@
   font-size: calc(12px * var(--fs, 1));
   color: var(--ink-4);
 }
+
+/* ============================================================
+   2026-12-24 视觉统一（对齐申请记录 / 审批单的 .rc-* / .dk-* 语言）
+   ① 卡片 14px 圆角 + 同一档浅阴影  ② tab 选中改墨色下划线
+   ③ 状态改点 + 文字（.rc-st，在 workbench.js 里换掉 .pill）
+   ④ 表格行放宽、去密集感          ⑤ 右栏数字改衬线
+   ============================================================ */
+.wb-card {
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(31, 42, 36, .03), 0 18px 40px -38px rgba(31, 42, 36, .35);
+}
+.wb-banner { border-radius: 14px; }
+.wb-tab.is-on { color: var(--ink); font-weight: 600; }
+.wb-tab.is-on::after { background: var(--ink); }
+
+/* 待办行：给点状状态留位置，等待时长仍贴右 */
+.todo { padding: 15px 20px; }
+.todo-state .rc-st { white-space: nowrap; }
+.todo-state { flex: 0 0 112px; }
+
+/* 最近处理 / 已取消 表格：白卡里的宽松行 */
+.wb-main .wb-card .tbl thead th {
+  background: transparent;
+  height: auto;
+  padding: 14px 20px 11px;
+  border-bottom: 1px solid var(--line);
+  font-size: calc(11.5px * var(--fs, 1));
+  font-weight: 500;
+  letter-spacing: .08em;
+  color: var(--ink-3);
+}
+.wb-main .wb-card .tbl tbody td {
+  height: auto;
+  padding: 12px 20px;
+  font-size: calc(12.5px * var(--fs, 1));
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+.wb-main .wb-card .tbl tbody tr:last-child td { border-bottom: 0; }
+.wb-recent .tbl tbody tr:last-child td { border-bottom: 0; }
+
+/* 右栏数字改衬线（与统计条同一套数字感） */
+.quick-row .q-val,
+.stat-line b {
+  font-family: var(--mono);
+  font-weight: 600;
+  letter-spacing: .01em;
+}

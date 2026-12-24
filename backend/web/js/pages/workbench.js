@@ -86,11 +86,12 @@
     return map[status] || status;
   }
 
-  function pillTone(status) {
-    if (status === 'COMPLETED' || status === 'APPROVED') return 'pill--green';
-    if (status === 'REJECTED') return 'pill--red';
-    if (status === 'PENDING') return 'pill--amber';
-    return 'pill--gray';
+  /** 状态 → 点状状态样式（与申请记录同语言：实心 = 进行中/待处理，空心 = 已终结） */
+  function stDotCls(status) {
+    if (status === 'APPROVED') return 'rc-st rc-st--green';
+    if (status === 'PENDING') return 'rc-st rc-st--amber';
+    if (status === 'OVERDUE') return 'rc-st rc-st--red';
+    return 'rc-st rc-st--ink rc-st--hollow';
   }
 
 
@@ -278,9 +279,10 @@
         ]),
         el('div', { class: 'todo-time', text: rangeText(a.start, a.end) }),
         el('div', { class: 'todo-state' }, [
-          isReview
-            ? el('span', { class: 'pill pill--red', text: '异常核验' })
-            : el('span', { class: 'pill pill--amber', text: '待审批' }),
+          el('span', { class: 'rc-st ' + (isReview ? 'rc-st--red' : 'rc-st--amber') }, [
+            el('i', { 'aria-hidden': 'true' }),
+            isReview ? '异常核验' : '待审批'
+          ]),
           el('div', {
             class: 'todo-wait',
             text: isReview ? '需核验定位信息' : waitText(a.submittedAt)
@@ -346,7 +348,10 @@
           },
           {
             label: '状态', width: 96, render: function (a) {
-              return el('span', { class: 'pill ' + pillTone(a.status), text: pillLabel(a.status) });
+              return el('span', { class: stDotCls(a.status) }, [
+                el('i', { 'aria-hidden': 'true' }),
+                pillLabel(a.status)
+              ]);
             }
           }
         ],

@@ -266,6 +266,71 @@
 
   /* ---------------- 学生台账 ---------------- */
 
+  /* 学生台账：与申请记录同一套 .rc-* 语言（统计条一卡四格 + 白卡宽行表格） */
+  function stuStCls(v) {
+    if (v === '请假中') return 'rc-st rc-st--green';
+    if (v === '待审批') return 'rc-st rc-st--amber';
+    if (v === '逾期') return 'rc-st rc-st--red';
+    return 'rc-st rc-st--ink rc-st--hollow';
+  }
+
+  function stuTable(rows) {
+    var table = el('table', { class: 'rc-table rc-table--stu' });
+    var cg = el('colgroup');
+    ['c-stu', 'c-cls', 'c-phone', 'c-num', 'c-num', 'c-num', 'c-st'].forEach(function (c) {
+      cg.appendChild(el('col', { class: c }));
+    });
+    table.appendChild(cg);
+
+    function th(t, right) { return el('th', { class: right ? 'ta-r' : '', text: t }); }
+    table.appendChild(el('thead', {}, el('tr', {}, [
+      th('学生'), th('班级'), th('手机'),
+      th('申请', true), th('批准', true), th('完成', true), th('当前', true)
+    ])));
+
+    function num(n) {
+      var v = n == null ? 0 : n;
+      return el('span', { class: 'rc-num' + (v ? '' : ' rc-num--zero'), text: String(v) });
+    }
+
+    var tbody = el('tbody');
+    rows.forEach(function (st) {
+      var tr = el('tr', { class: 'rc-row' }, [
+        el('td', {}, [
+          el('div', { class: 'rc-stu' }, [
+            el('span', { class: 'rc-seal', 'aria-hidden': 'true', text: String(st.name || '?').trim().charAt(0) || '?' }),
+            el('span', { class: 'rc-stu__t' }, [
+              el('span', { class: 'rc-stu__n', text: st.name || '—' }),
+              el('span', { class: 'rc-stu__no', text: st.no || '—' })
+            ])
+          ])
+        ]),
+        el('td', {}, [el('span', { class: 'rc-cls', text: st.cls || '—' })]),
+        el('td', {}, [el('span', { class: 'rc-time', text: st.phone || '—' })]),
+        el('td', { class: 'ta-r' }, [num(st.total)]),
+        el('td', { class: 'ta-r' }, [num(st.approved)]),
+        el('td', { class: 'ta-r' }, [num(st.completed)]),
+        el('td', { class: 'ta-r' }, [
+          el('span', { class: stuStCls(st.current) }, [el('i', { 'aria-hidden': 'true' }), st.current || '—'])
+        ])
+      ]);
+      tr.addEventListener('click', function () {
+        // 没有独立的学生详情路由时，先跳到记录页并带上学生关键词，等价于"看他的全部申请"
+        location.hash = '#/records';
+        setTimeout(function () {
+          var input = document.querySelector('.rc-search input');
+          if (input) {
+            input.value = st.no;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        }, 120);
+      });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    return table;
+  }
+
   ADMIN.pages.students = function (page) {
     page.className = 'page page--scroll';
     var all = STORE.students || [];
@@ -277,35 +342,58 @@
 
     var clsSet = {};
     all.forEach(function (x) { if (x.cls) clsSet[x.cls] = 1; });
-    page.appendChild(ui.statStrip([
-      { label: '学生总数', value: all.length },
-      { label: '覆盖班级', value: Object.keys(clsSet).length },
-      { label: '请假中', value: all.filter(function (x) { return x.current === '请假中'; }).length },
-      {
-        label: '待审批', value: all.filter(function (x) { return x.current === '待审批'; }).length,
-        warn: all.some(function (x) { return x.current === '待审批'; })
-      }
+    var inLeave = all.filter(function (x) { return x.current === '请假中'; }).length;
+    var pending = all.filter(function (x) { return x.current === '待审批'; }).length;
+
+    /* ---------- 统计条：一张卡四格 ---------- */
+    page.appendChild(el('div', { class: 'rc-stats' }, [
+      el('div', { class: 'rc-stat' }, [
+        el('span', { class: 'rc-stat__l', text: '学生总数' }),
+        el('strong', { class: 'rc-stat__v', text: String(all.length) })
+      ]),
+      el('div', { class: 'rc-stat' }, [
+        el('span', { class: 'rc-stat__l', text: '覆盖班级' }),
+        el('strong', { class: 'rc-stat__v', text: String(Object.keys(clsSet).length) })
+      ]),
+      el('div', { class: 'rc-stat' + (inLeave ? ' rc-stat--green' : '') }, [
+        el('span', { class: 'rc-stat__l' }, [el('i', { 'aria-hidden': 'true' }), '请假中']),
+        el('strong', { class: 'rc-stat__v', text: String(inLeave) })
+      ]),
+      el('div', { class: 'rc-stat' + (pending ? ' rc-stat--amber' : '') }, [
+        el('span', { class: 'rc-stat__l' }, [el('i', { 'aria-hidden': 'true' }), '待审批']),
+        el('strong', { class: 'rc-stat__v', text: String(pending) })
+      ])
     ]));
 
+    /* ---------- 工具栏 ---------- */
     var state = { kw: '' };
     var searchTimer2 = 0;
-    var bar = el('div', { class: 'tbl-toolbar' });
-    // 左边留一句话，避免只有右侧一个搜索框、中间大片空白
-    bar.appendChild(el('span', { class: 'toolbar-hint', text: '按姓名或学号筛选' }));
-    bar.appendChild(el('input', {
-      class: 'input input--search',
-      attrs: { type: 'search', placeholder: '搜索姓名 / 学号', autocomplete: 'off' },
-      // 同 records：183 行逐键重建，去抖 180ms；零入场动效
-      onInput: function (e) {
-        state.kw = e.target.value.trim();
-        clearTimeout(searchTimer2);
-        searchTimer2 = setTimeout(paint, 180);
-      }
-    }));
+    var bar = el('div', { class: 'rc-bar' }, [
+      el('span', { class: 'rc-bar__hint', text: '按姓名或学号筛选' }),
+      el('div', { class: 'rc-tools' }, [
+        el('div', { class: 'rc-search' }, [
+          el('span', {
+            class: 'rc-search__ico',
+            html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>'
+          }),
+          el('input', {
+            type: 'search',
+            placeholder: '搜索姓名 / 学号',
+            autocomplete: 'off',
+            // 同 records：逐键重建去抖 180ms；零入场动效
+            onInput: function (e) {
+              state.kw = e.target.value.trim();
+              clearTimeout(searchTimer2);
+              searchTimer2 = setTimeout(paint, 180);
+            }
+          })
+        ])
+      ])
+    ]);
     page.appendChild(bar);
 
-    var box = el('div', { class: 'tbl-wrap' });
-    page.appendChild(box);
+    var card = el('div', { class: 'rc-card' });
+    page.appendChild(card);
 
     function paint() {
       var kw = state.kw;
@@ -313,36 +401,24 @@
         if (!kw) return true;
         return (s.name || '').indexOf(kw) >= 0 || (s.no || '').indexOf(kw) >= 0;
       });
-      box.innerHTML = '';
+
+      card.innerHTML = '';
       if (!rows.length) {
-        box.appendChild(ui.empty({ title: '没有匹配的学生。', note: '检查关键词，或确认班级绑定是否完整。' }));
+        card.appendChild(el('div', { class: 'rc-empty' }, [
+          el('div', { class: 'rc-empty__t', text: '没有匹配的学生。' }),
+          el('div', { class: 'rc-empty__s', text: '检查关键词，或确认班级绑定是否完整。' })
+        ]));
         return;
       }
-      box.appendChild(ui.table({
-        rowKey: 'id',
-        cols: [
-          { label: '学号', width: 126, render: function (s) { return el('span', { class: 'mono', text: s.no }); } },
-          { label: '姓名', width: 96, key: 'name' },
-          { label: '班级', width: 178, key: 'cls' },
-          { label: '手机', width: 128, render: function (s) { return el('span', { class: 'mono', text: s.phone || '—' }); } },
-          { label: '申请', width: 66, align: 'right', render: function (s) { return el('span', { class: 'mono', text: s.total }); } },
-          { label: '批准', width: 66, align: 'right', render: function (s) { return el('span', { class: 'mono', text: s.approved }); } },
-          { label: '完成', width: 66, align: 'right', render: function (s) { return el('span', { class: 'mono', text: s.completed }); } },
-          { label: '当前', width: 104, align: 'right', render: function (s) { return el('span', { class: 'tag tag--quiet', text: s.current }); } }
-        ],
-        rows: rows,
-        onRowClick: function (s) {
-          // 没有独立的学生详情路由时，先跳到记录页并带上学生关键词，等价于"看他的全部申请"
-          location.hash = '#/records';
-          setTimeout(function () {
-            var input = document.querySelector('.input--search');
-            if (input) {
-              input.value = s.no;
-              input.dispatchEvent(new Event('input', { bubbles: true }));
-            }
-          }, 60);
-        }
-      }));
+
+      card.appendChild(stuTable(rows));
+      card.appendChild(el('div', { class: 'rc-foot' }, [
+        el('span', {}, [
+          '当前显示 ', el('b', { text: String(rows.length) }), ' 人 · 共 ',
+          el('b', { text: String(all.length) }), ' 人'
+        ]),
+        el('span', { text: '仅含你负责的班级 · 点击一行查看其申请记录' })
+      ]));
     }
 
     paint();

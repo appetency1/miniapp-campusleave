@@ -102,6 +102,17 @@
     return el('div', { class: 'ruler-verdict ruler-verdict--pass', text: '记录均在校区半径内，无需干预。' });
   }
 
+  /** 审批单式分区：编号 + 标题 + 细线（与 detail.js 的 .dk-sec 同款，样式在 detail.css） */
+  function dkSec(no, title, children, aux) {
+    var head = el('div', { class: 'dk-sec-h' }, [
+      el('span', { class: 'dk-no', text: no }),
+      el('h2', { text: title }),
+      el('i', { class: 'dk-rule', 'aria-hidden': 'true' }),
+      aux ? el('span', { class: 'dk-sec-r', text: aux }) : null
+    ]);
+    return el('section', { class: 'dk-sec' }, [head].concat(children));
+  }
+
   /* ---------------- 页面 ---------------- */
   ADMIN.pages.review = function (page, ctx) {
     var paramId = ctx.params && ctx.params.id;
@@ -192,114 +203,154 @@
     function detailView(item) {
       var app = item.app;
       var root = el('div', { class: 'detail fade-in detail--pad' });
+      var dk = el('div', { class: 'dk' });
 
-      // ① 判定标尺
-      root.appendChild(el('div', { class: 'sec' }, [
-        el('h2', { class: 'sec-title' }, [
-          el('span', { text: '判定标尺' }),
-          el('span', { class: 'sec-aux', text: '0–' + AXIS_MAX + 'm 线性 · 半径 ' + RADIUS_M + 'm' })
+      /* 抬头：学生 + 待核验 + 已等时长 */
+      var name = app.studentName || '—';
+      dk.appendChild(el('header', { class: 'dk-head' }, [
+        el('div', { class: 'dk-who' }, [
+          el('div', { class: 'dk-seal', 'aria-hidden': 'true', text: String(name).trim().charAt(0) || '?' }),
+          el('div', {}, [
+            el('div', { class: 'dk-name', text: name }),
+            el('div', { class: 'dk-cls', text: (app.className || '—') + (app.studentNo ? ' · ' + app.studentNo : '') })
+          ])
         ]),
-        buildRuler(app),
-        buildVerdict(app)
+        el('div', { class: 'dk-state' }, [
+          el('span', { class: 'dk-chip dk-chip--red' }, [el('i', { 'aria-hidden': 'true' }), '待核验']),
+          el('span', { class: 'dk-wait dk-wait--red', text: ui.waitLabel(item.checkin.time) })
+        ])
       ]));
 
-      // ② 学生核验理由
+      /* 联系条：电话 / 紧急联系人 / 单号 */
+      var addrParts = [
+        ['电话', app.phone || '—', true],
+        ['紧急联系人', app.emergencyContact || '—', false],
+        ['单号', app.no || '—', true]
+      ];
+      var addrNodes = [];
+      addrParts.forEach(function (p, i) {
+        if (i) addrNodes.push(el('span', { class: 'dk-dot', 'aria-hidden': 'true' }));
+        addrNodes.push(el('span', { class: 'dk-addr__l', text: p[0] }));
+        addrNodes.push(el('span', { class: 'dk-addr__v' + (p[2] ? ' num' : ''), text: p[1] }));
+      });
+      dk.appendChild(el('div', { class: 'dk-addr' }, addrNodes));
+
+      var seq = 0;
+      function nextNo() {
+        seq += 1;
+        return (seq < 10 ? '0' : '') + seq;
+      }
+
+      /* 01 判定标尺 */
+      dk.appendChild(dkSec(nextNo(), '判定标尺', [buildRuler(app), buildVerdict(app)],
+        '0–' + AXIS_MAX + 'm 线性 · 半径 ' + RADIUS_M + 'm'));
+
+      /* 02 学生核验说明 */
       var reasonText = item.checkin.note || '学生未填写说明。';
-      root.appendChild(el('div', { class: 'sec' }, [
-        el('h2', { class: 'sec-title', text: '学生核验说明' }),
-        ui.quote(reasonText, ui.fmtTime(item.checkin.time, 'md') + ' ' + ui.hm(ui.parse(item.checkin.time)) + ' · ' + (CHECK_TYPE[item.checkin.type] || item.checkin.type))
+      var src = ui.fmtTime(item.checkin.time, 'md') + ' ' + ui.hm(ui.parse(item.checkin.time))
+        + ' · ' + (CHECK_TYPE[item.checkin.type] || item.checkin.type);
+      dk.appendChild(dkSec(nextNo(), '学生核验说明', [
+        el('div', { class: 'dk-quote', text: reasonText }),
+        el('div', { class: 'dk-quote__src', text: src })
       ]));
 
-      // ②b 返校佐证（学生申请人工核验时可选上传）
+      /* 返校佐证（学生申请人工核验时可选上传） */
       if (item.checkin.evidenceUrl) {
-        root.appendChild(el('div', { class: 'sec' }, [
-          el('h2', { class: 'sec-title', text: '返校佐证' }),
+        dk.appendChild(dkSec(nextNo(), '返校佐证', [
           el('a', {
-            class: 'link-btn',
-            attrs: { href: item.checkin.evidenceUrl, target: '_blank', rel: 'noopener' },
-            text: '查看学生上传的佐证照片'
-          }),
-          el('div', { class: 'action-note', style: { padding: '6px 0 0' }, text: '链接 10 分钟内有效，过期请刷新本页重新获取' })
+            class: 'dk-mat dk-mat--file',
+            attrs: { href: item.checkin.evidenceUrl, target: '_blank', rel: 'noopener' }
+          }, [
+            el('span', { class: 'dk-mat__thumb dk-mat__thumb--file' }, [ui.icon('file')]),
+            el('span', { class: 'dk-mat__info' }, [
+              el('span', { class: 'dk-mat__name', text: '学生上传的佐证照片' }),
+              el('span', { class: 'dk-mat__sub', text: '链接 10 分钟内有效，过期请刷新本页重新获取' }),
+              el('span', { class: 'dk-mat__act' }, ['新标签打开 ↗'])
+            ])
+          ])
         ]));
       }
 
-      // ③ 历史定位记录
+      /* 历史定位记录 */
       var rows = app.checkins || [];
-      root.appendChild(el('div', { class: 'sec' }, [
-        el('h2', { class: 'sec-title', text: '历史定位记录' }),
-        ui.table({
-          className: 'tbl--tight',
-          cols: [
-            {
-              label: '时间', width: 150,
-              render: function (c) {
-                return el('span', { class: 'num', style: { color: 'var(--ink-2)' }, text: ui.fmtTime(c.time, 'md') + ' ' + ui.hm(ui.parse(c.time)) });
-              }
-            },
-            { label: '类型', width: 100, render: function (c) { return CHECK_TYPE[c.type] || c.type; } },
-            {
-              label: '结果',
-              render: function (c) {
-                var tone = c.result === 'FAILED' ? 'var(--red-600)' : c.result === 'PASSED' ? 'var(--teal-600)' : 'var(--ink-2)';
-                var label = c.result === 'FAILED'
-                  ? (c.review === 'PENDING_REVIEW' ? '失败 · 待核验' : '失败')
-                  : c.result === 'PASSED' ? '通过' : c.result;
-                return el('span', { style: { color: tone, fontWeight: '500' }, text: label });
-              }
-            },
-            {
-              label: '距离', width: 96, align: 'right',
-              render: function (c) {
-                return el('span', { class: 'num', style: { color: 'var(--ink-2)' }, text: Math.round(c.distance || 0) + ' m' });
-              }
+      var tbl = ui.table({
+        className: 'tbl--tight',
+        cols: [
+          {
+            label: '时间', width: 150,
+            render: function (c) {
+              return el('span', { class: 'num', style: { color: 'var(--ink-2)' }, text: ui.fmtTime(c.time, 'md') + ' ' + ui.hm(ui.parse(c.time)) });
             }
-          ],
-          rows: rows,
-          rowKey: 'id'
-        })
-      ]));
+          },
+          { label: '类型', width: 100, render: function (c) { return CHECK_TYPE[c.type] || c.type; } },
+          {
+            label: '结果',
+            render: function (c) {
+              var fail = c.result === 'FAILED';
+              var label = fail
+                ? (c.review === 'PENDING_REVIEW' ? '失败 · 待核验' : '失败')
+                : c.result === 'PASSED' ? '通过' : c.result;
+              var cls = fail
+                ? (c.review === 'PENDING_REVIEW' ? 'rc-st rc-st--red' : 'rc-st rc-st--red rc-st--hollow')
+                : c.result === 'PASSED' ? 'rc-st rc-st--green' : 'rc-st rc-st--ink rc-st--hollow';
+              return el('span', { class: cls }, [el('i', { 'aria-hidden': 'true' }), label]);
+            }
+          },
+          {
+            label: '距离', width: 96, align: 'right',
+            render: function (c) {
+              return el('span', { class: 'num', style: { color: 'var(--ink-2)' }, text: Math.round(c.distance || 0) + ' m' });
+            }
+          }
+        ],
+        rows: rows,
+        rowKey: 'id'
+      });
+      dk.appendChild(dkSec(nextNo(), '历史定位记录', [el('div', { class: 'dk-tbl' }, [tbl])]));
 
-      // ④ 申请摘要
-      var kv = el('div', { class: 'kv kv--2' });
+      /* 申请摘要（两列 kv） */
+      var kv = el('dl', { class: 'dk-kv dk-kv--2' });
       [
-        ['学生', app.studentName],
+        ['学生', app.studentName, false],
         ['学号', app.studentNo, true],
-        ['班级', app.className],
+        ['班级', app.className, false],
         ['请假区间', ui.timeRange(app.start, app.end), true],
-        ['场景', app.scene + ' · ' + app.type],
+        ['场景', app.scene + ' · ' + app.type, false],
         ['单号', app.no, true]
       ].forEach(function (it) {
-        kv.appendChild(el('div', { class: 'kv-row' }, [
-          el('div', { class: 'kv-k', text: it[0] }),
-          el('div', { class: 'kv-v' + (it[2] ? ' num' : ''), text: it[1] })
+        kv.appendChild(el('div', { class: 'dk-kv__row' }, [
+          el('dt', { text: it[0] }),
+          el('dd', { class: it[2] ? 'num' : '', text: it[1] })
         ]));
       });
-      root.appendChild(el('div', { class: 'sec' }, [
-        el('h2', { class: 'sec-title', text: '申请摘要' }),
-        kv
-      ]));
+      dk.appendChild(dkSec(nextNo(), '申请摘要', [kv]));
 
-      // ⑤ 操作条
-      var wrap = el('div', { class: 'action-wrap' });
+      /* 操作区：保留 .action-wrap / .action-bar / .action-note / .action-btns 供 ui.actionState 驱动 */
+      dk.appendChild(el('div', {
+        class: 'dk-rule-note',
+        text: '通过后：请假记为现在完成 · 逾期计入统计 · 待处理续假自动撤回'
+      }));
+
+      var wrap = el('div', { class: 'action-wrap dk-action-wrap' });
       var slot = el('div');
-      wrap.appendChild(el('div', { class: 'action-note', style: { padding: '10px 0 0' }, text: '通过后：请假记为现在完成 · 逾期计入统计 · 待处理续假自动撤回' }));
       wrap.appendChild(slot);
 
       if (local.receipt) {
-        wrap.appendChild(el('div', { class: 'receipt' }, [ui.icon('check'), el('span', { text: local.receipt })]));
-        root.appendChild(wrap);
+        wrap.appendChild(el('div', { class: 'receipt dk-receipt' }, [ui.icon('check'), el('span', { text: local.receipt })]));
+        dk.appendChild(wrap);
+        root.appendChild(dk);
         return root;
       }
 
-      var bar = el('div', { class: 'action-bar' }, [
-        el('div', { class: 'action-note', text: '仍不确定时，可驳回并要求学生补交说明' }),
-        el('div', { class: 'action-btns' }, [
+      var bar = el('div', { class: 'action-bar dk-actions' }, [
+        el('div', { class: 'action-note dk-actions__note', text: '仍不确定时，可驳回并要求学生补交说明' }),
+        el('div', { class: 'action-btns dk-actions__btns' }, [
           el('button', { class: 'btn btn--secondary', attrs: { type: 'button' }, text: '驳回', onClick: openReject }),
           el('button', { class: 'btn btn--primary', attrs: { type: 'button' }, text: '通过', onClick: function () { approve(item); } })
         ])
       ]);
       wrap.appendChild(bar);
-      root.appendChild(wrap);
+      dk.appendChild(wrap);
 
       var panel = null;
       function openReject() {
@@ -321,6 +372,7 @@
       }
       function onKey(e) { if (e.key === 'Escape') closeReject(); }
 
+      root.appendChild(dk);
       return root;
     }
 

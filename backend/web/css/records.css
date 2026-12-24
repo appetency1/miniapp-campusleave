@@ -374,3 +374,31 @@
   .rc-table { min-width: 880px; }
   .rc-tools { flex-wrap: wrap; }
 }
+
+/* ==================== 学生台账（.rc-table--stu） ==================== */
+.rc-bar__hint {
+  font-size: calc(12.5px * var(--fs, 1));
+  color: var(--ink-3);
+  letter-spacing: .02em;
+}
+.rc-stat--green .rc-stat__l i { background: var(--teal-600); }
+.rc-stat--green .rc-stat__v { color: var(--teal-600); }
+
+.rc-table .ta-r { text-align: right; }
+.rc-table thead th.ta-r { text-align: right; }
+.rc-table tbody td.ta-r { text-align: right; }
+
+.rc-table--stu col.c-stu { width: 240px; }
+.rc-table--stu col.c-cls { width: 220px; }
+.rc-table--stu col.c-phone { width: 148px; }
+.rc-table--stu col.c-num { width: 78px; }
+.rc-table--stu col.c-st { width: 112px; }
+
+.rc-num {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: calc(13px * var(--fs, 1));
+  font-weight: 600;
+  color: var(--ink);
+}
+.rc-num--zero { color: var(--ink-4); font-weight: 500; }
