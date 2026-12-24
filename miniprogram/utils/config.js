@@ -25,10 +25,10 @@
  */
 
 /** 默认接口前缀 */
-const DEFAULT_BASE_URL = 'http://192.168.0.21:8080/api/v1'
+const DEFAULT_BASE_URL = 'http://192.168.0.12:8080/api/v1'
 
 /** 默认文件前缀（后端返回 /files/xxx 相对路径时拼这个） */
-const DEFAULT_FILE_BASE = 'http://192.168.0.21:8080'
+const DEFAULT_FILE_BASE = 'http://192.168.0.12:8080'
 
 /**
  * 演示账号（仅登录页的「演示账号」一键填充用）。
