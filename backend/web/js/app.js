@@ -777,6 +777,9 @@
   }
 
   function logout() {
+    // 通知后端把 token_version +1：旧 token 立即作废，不再留 7 天有效期（V1.7）。
+    // 请求头在调用瞬间同步组装，随后清本地 token 不影响这次请求发出。
+    try { ADMIN.api.post('/auth/logout').catch(function () {}); } catch (e) { /* 忽略 */ }
     resetSession();
     document.body.dataset.role = 'guest';
     document.getElementById('nav').innerHTML = '';

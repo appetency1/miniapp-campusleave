@@ -304,8 +304,18 @@ public class AuthService {
         }
         userMapper.update(null, Wrappers.<User>lambdaUpdate()
                 .set(User::getPasswordHash, passwordEncoder.encode(newPassword))
+                // 改密后旧 token 立即失效：升级令牌版本（V1.7）
+                .setSql("token_version = token_version + 1")
                 .set(User::getUpdatedAt, LocalDateTime.now())
                 .eq(User::getId, user.getId()));
+    }
+
+    /** 退出登录：令牌版本 +1，该账号此前签发的所有 token 立即失效（不再留 7 天可用窗口） */
+    public void logout(Long userId) {
+        userMapper.update(null, Wrappers.<User>lambdaUpdate()
+                .setSql("token_version = token_version + 1")
+                .set(User::getUpdatedAt, LocalDateTime.now())
+                .eq(User::getId, userId));
     }
 
     // ==================== 微信绑定内部方法 ====================
@@ -386,7 +396,8 @@ public class AuthService {
         user.setLastLoginAt(LocalDateTime.now());
         userMapper.updateById(user);
 
-        String token = jwtUtil.generate(user.getId(), user.getUsername(), user.getRole());
+        String token = jwtUtil.generate(user.getId(), user.getUsername(), user.getRole(),
+                user.getTokenVersion() == null ? 0 : user.getTokenVersion());
 
         Map<String, Object> data = new HashMap<>();
         data.put("token", token);

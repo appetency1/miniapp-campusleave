@@ -62,6 +62,14 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                     reject(response, ErrorCode.ACCOUNT_DISABLED, "账号已禁用");
                     return;
                 }
+                // 令牌版本比对：改密 / 重置密码 / 停用 / 退出登录会把 version +1，
+                // 此前签发的 token 即使没过期也立刻作废（V1.7）。旧 token 没有 tv claim → 同样失效。
+                Integer tv = claims.get("tv", Integer.class);
+                int dbVersion = account.getTokenVersion() == null ? 0 : account.getTokenVersion();
+                if (tv == null || tv != dbVersion) {
+                    reject(response, ErrorCode.UNAUTHORIZED, "登录状态已失效，请重新登录");
+                    return;
+                }
 
                 // 用户名与角色以库为准，不采信 token 里的旧值
                 UserContext.set(LoginUser.of(userId, account.getUsername(), account.getRole()));

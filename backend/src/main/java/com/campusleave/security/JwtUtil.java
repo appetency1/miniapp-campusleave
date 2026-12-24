@@ -113,13 +113,14 @@ public class JwtUtil {
      * @param username 登录账号（自定义字段）
      * @param role     角色 STUDENT / TEACHER / ADMIN（自定义字段，鉴权时用）
      */
-    public String generate(Long userId, String username, String role) {
+    public String generate(Long userId, String username, String role, int tokenVersion) {
         Date now = new Date();
         Date exp = new Date(now.getTime() + expireSeconds * 1000);
         return Jwts.builder()
                 .subject(String.valueOf(userId))   // 主体 = 用户 id
                 .claim("username", username)        // 自定义字段：账号
                 .claim("role", role)                // 自定义字段：角色
+                .claim("tv", tokenVersion)          // 令牌版本：与 user.token_version 比对，改密/退出后旧 token 立即失效
                 .issuedAt(now)                      // 签发时间
                 .expiration(exp)                    // 过期时间
                 .signWith(key)                      // 用密钥签名（HS256）

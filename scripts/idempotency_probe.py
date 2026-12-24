@@ -54,7 +54,9 @@ def login(u, p="123456"):
 # ---------- 0. 登录 ----------
 stu_token, b = login("2023001001")
 check("学生1登录", bool(stu_token), "code=%s" % b.get("code"))
-stu2_token, b = login("2023001002")
+# 用 2023002001（周同学，演示数据 0 条申请）；2023001002 名下有逾期未销假记录，
+# 按 01 §18.3 新规不能再提交新申请（会 42201），不适合做"另一学生"用例
+stu2_token, b = login("2023002001")
 check("学生2登录", bool(stu2_token), "code=%s" % b.get("code"))
 
 start = (datetime.now() + timedelta(days=2)).replace(hour=9, minute=0, second=0, microsecond=0)

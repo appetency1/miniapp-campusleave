@@ -341,6 +341,21 @@ finally:
     sql("DELETE FROM leave_application WHERE id=%s" % od_id)
 
 # ---------------------------------------------------------------
+# 9. 退出登录后旧 token 立即失效（token_version，V1.7）
+# ---------------------------------------------------------------
+print("\n--- 9. 退出后旧 token 立即失效 ---")
+t_old = login("2023001001")
+st, b = call("POST", "/auth/logout", {}, t_old)
+check("退出接口返回成功", b.get("code") == 0, "code=%s msg=%s" % (b.get("code"), b.get("message")))
+st, b = call("GET", "/student/applications?filter=all", None, t_old)
+check("退出后旧 token 立即被拒（401）", st == 401,
+      "HTTP=%s code=%s msg=%s" % (st, b.get("code"), b.get("message")))
+t_new = login("2023001001")
+st, b = call("GET", "/student/applications?filter=all", None, t_new)
+check("重新登录后新 token 可用", b.get("code") == 0 and st == 200,
+      "HTTP=%s code=%s" % (st, b.get("code")))
+
+# ---------------------------------------------------------------
 passed = sum(1 for ok, _, _ in results if ok)
 failed = len(results) - passed
 print("\n==== 汇总：%d 通过 / %d 失败 ====" % (passed, failed))

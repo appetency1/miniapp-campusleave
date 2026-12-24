@@ -81,10 +81,12 @@ sql/V1.3__wx_binding.sql          微信绑定 / 解绑申诉表
 sql/V1.4__leave_type.sql          请假类型字典表
 sql/V1.5__idempotency.sql         幂等请求记录表（reseed 依赖，必须在 V1.2 之前）
 sql/V1.5__notification_deleted.sql 消息软删除列（一次性 ALTER，只跑一次）
+sql/V1.6__checkin_evidence.sql    人工核验佐证列 evidence_url（一次性 ALTER）
+sql/V1.7__token_version.sql       user.token_version 令牌版本列（一次性 ALTER）
 sql/V1.2__reseed_demo.sql         把演示学生的申请重置为固定状态（**必须最后跑**）
 ```
 
-前 7 个建表/配置脚本是空库初始化；`V1.2__reseed_demo.sql` 是演示重置，
+前 9 个建表/配置脚本是空库初始化；`V1.2__reseed_demo.sql` 是演示重置，
 脚本开头会检查 `idempotency_record` 是否存在，缺表直接中止，不会先删数据。
 
 想造"看起来有数据量"的背景数据，再跑 `python scripts/seed_bulk.py`
@@ -143,6 +145,8 @@ CampusLeave/
 │  ├─ V1.4__leave_type.sql        请假类型字典
 │  ├─ V1.5__idempotency.sql       幂等请求记录（reseed 前置）
 │  ├─ V1.5__notification_deleted.sql 消息软删除
+│  ├─ V1.6__checkin_evidence.sql  核验佐证列
+│  ├─ V1.7__token_version.sql     令牌版本列
 │  └─ V1.2__reseed_demo.sql       答辩前重置演示数据（最后跑）
 │
 ├─ scripts/                       开发期工具（非运行时依赖）

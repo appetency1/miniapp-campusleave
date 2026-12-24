@@ -123,13 +123,13 @@ if stu2:
 
 # ---------- 11. 非法枚举 ----------
 st, b = call("POST", "/student/applications", dict(payload, leaveScene="HACK", startTime=(datetime.now()+timedelta(days=5)).strftime("%Y-%m-%d %H:%M:%S"), endTime=(datetime.now()+timedelta(days=5, hours=2)).strftime("%Y-%m-%d %H:%M:%S")), stu_token)
-check("非法 leaveScene 被拒", b.get("code") != 0, "code=%s msg=%s HTTP=%s" % (b.get("code"), b.get("message"), st))
+check("非法 leaveScene 被拒", b.get("code") == 40001 and st == 400, "code=%s msg=%s HTTP=%s" % (b.get("code"), b.get("message"), st))
 
 # ---------- 12. 时间重叠 ----------
 st, b = call("POST", "/student/applications", dict(payload, startTime=(datetime.now()+timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S"), endTime=(datetime.now()+timedelta(days=2, hours=4)).strftime("%Y-%m-%d %H:%M:%S")), stu_token)
 a1 = b.get("data", {}).get("id")
 st, b = call("POST", "/student/applications", dict(payload, startTime=(datetime.now()+timedelta(days=2, hours=1)).strftime("%Y-%m-%d %H:%M:%S"), endTime=(datetime.now()+timedelta(days=2, hours=5)).strftime("%Y-%m-%d %H:%M:%S")), stu_token)
-check("时间重叠被拒", b.get("code") != 0, "code=%s msg=%s" % (b.get("code"), b.get("message")))
+check("时间重叠被拒", b.get("code") == 40903, "code=%s msg=%s" % (b.get("code"), b.get("message")))
 if a1:
     call("POST", "/student/applications/%s/withdraw" % a1, {"reason": "清理"}, stu_token)
 

@@ -33,6 +33,8 @@ public class User {
     private String phone;               // 联系电话
     private String avatar;              // 头像地址（相对 URL）
     private String status;              // ACTIVE / DISABLED
+    /** 令牌版本号：改密 / 重置密码 / 停用 / 退出时 +1，使旧 JWT 立即失效（V1.7） */
+    private Integer tokenVersion;
     private LocalDateTime lastLoginAt;  // 最近登录时间
     private LocalDateTime createdAt;    // 创建时间
     private LocalDateTime updatedAt;    // 更新时间

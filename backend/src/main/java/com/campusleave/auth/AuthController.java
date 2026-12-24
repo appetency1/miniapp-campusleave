@@ -88,7 +88,13 @@ public class AuthController {
 
     @PostMapping("/logout")
     public Result<Void> logout() {
-        // JWT 无状态，退出由前端清 token；此处仅保留接口位
+        // 有登录态就升级令牌版本，让旧 token 立即作废（V1.7）；没带/带坏 token 也返回成功，
+        // 客户端本来就会清本地 token —— 退出接口不该因"已经失效了"而报错。
+        try {
+            authService.logout(CurrentUser.requireUserId());
+        } catch (BizException ignored) {
+            // 未登录：无须处理
+        }
         return Result.ok();
     }
 
@@ -99,12 +105,24 @@ public class AuthController {
         return Result.ok();
     }
 
-    /** 取真实客户端 IP：直连用 remoteAddr，反代场景取 X-Forwarded-For 首段 */
+    /**
+     * 是否信任反代写入的 X-Forwarded-For（默认 false）。
+     *
+     * <p>直连部署时客户端可以自己带任意 XFF 头，信任它等于让每次登录都换一个"新 IP"，
+     * 10 次/5 分钟的失败限流形同虚设。只有确实部署在 Nginx 等可信反代后面才开启
+     * （campus-leave.security.trust-proxy=true），且反代要覆盖而不是追加该头。
+     */
+    @org.springframework.beans.factory.annotation.Value("${campus-leave.security.trust-proxy:false}")
+    private boolean trustProxy;
+
+    /** 取真实客户端 IP：直连用 remoteAddr；仅信任反代时才取 X-Forwarded-For 首段 */
     private String clientIp(HttpServletRequest req) {
-        String xff = req.getHeader("X-Forwarded-For");
-        if (xff != null && !xff.isBlank()) {
-            int i = xff.indexOf(',');
-            return (i > 0 ? xff.substring(0, i) : xff).trim();
+        if (trustProxy) {
+            String xff = req.getHeader("X-Forwarded-For");
+            if (xff != null && !xff.isBlank()) {
+                int i = xff.indexOf(',');
+                return (i > 0 ? xff.substring(0, i) : xff).trim();
+            }
         }
         return req.getRemoteAddr();
     }

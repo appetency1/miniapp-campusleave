@@ -54,11 +54,14 @@ if tt:
           % (d.get("pendingCount"), d.get("inProgressCount"), d.get("abnormalCount"),
              d.get("overdueCount"), len(d.get("todos") or [])))
 
-    st, b = call("GET", "/teacher/applications?tab=records&size=200", None, tt)
+    st, b = call("GET", "/teacher/applications?tab=records&size=100", None, tt)
     d = b.get("data") or {}
     rows = d.get("list") or []
     check("/teacher/applications 返回 list", b.get("code") == 0 and isinstance(rows, list),
           "total=%s rows=%d" % (d.get("total"), len(rows)))
+    check("/teacher/applications 分页字段与条数一致",
+          d.get("size") == 100 and len(rows) == min(int(d.get("total") or 0), 100),
+          "size=%s total=%s rows=%d" % (d.get("size"), d.get("total"), len(rows)))
     if rows:
         r0 = rows[0]
         need = ["id", "no", "studentName", "className", "phone", "scene", "type",
@@ -66,18 +69,30 @@ if tt:
         missing = [k for k in need if k not in r0]
         check("列表行字段齐全", not missing, "缺=%s" % (missing or "无") if missing else "")
 
-    st, b = call("GET", "/teacher/extensions?size=200", None, tt)
+    st, b = call("GET", "/teacher/extensions?size=100", None, tt)
     d = b.get("data") or {}
-    check("/teacher/extensions 返回 list", b.get("code") == 0, "total=%s" % d.get("total"))
+    check("/teacher/extensions 返回 list",
+          b.get("code") == 0 and isinstance(d.get("list"), list)
+          and len(d.get("list")) == min(int(d.get("total") or 0), 100),
+          "total=%s rows=%d" % (d.get("total"), len(d.get("list") or [])))
 
-    st, b = call("GET", "/teacher/students?size=200", None, tt)
+    st, b = call("GET", "/teacher/students?size=100", None, tt)
     d = b.get("data") or {}
     rows = d.get("list") or []
-    check("/teacher/students 返回 list", b.get("code") == 0, "total=%s rows=%d" % (d.get("total"), len(rows)))
+    check("/teacher/students 返回 list",
+          b.get("code") == 0 and len(rows) == min(int(d.get("total") or 0), 100),
+          "total=%s rows=%d" % (d.get("total"), len(rows)))
     if rows:
         check("学生行字段齐全",
               all(k in rows[0] for k in ["id", "no", "name", "cls", "phone", "total", "approved", "completed", "current"]),
               "首行=%s" % list(rows[0].keys())[:6])
+
+    # 分页上限锁定：请求 size=200 时后端必须夹到 100（否则前端以为拿到全量）
+    st, b = call("GET", "/teacher/applications?tab=records&size=200", None, tt)
+    cap = (b.get("data") or {}).get("size")
+    cap_rows = len((b.get("data") or {}).get("list") or [])
+    check("分页上限：size=200 被夹到 100 且返回条数不超过 100",
+          cap == 100 and cap_rows <= 100, "size=%s rows=%d" % (cap, cap_rows))
 
     st, b = call("GET", "/teacher/stats", None, tt)
     d = b.get("data") or {}
@@ -94,14 +109,18 @@ if at:
     check("管理员调教师接口被拒", b.get("code") == 40301,
           "code=%s HTTP=%s" % (b.get("code"), st))
 
-    for path, key in [("/admin/users?size=200", "list"),
-                      ("/admin/classes?size=200", "list"), ("/admin/teacher-classes", None),
+    for path, key in [("/admin/users?size=100", "list"),
+                      ("/admin/classes?size=100", "list"), ("/admin/teacher-classes", None),
                       ("/admin/configs", None), ("/admin/stats", None), ("/admin/overview", None)]:
         st, b = call("GET", path, None, at)
         d = b.get("data")
         size = len(d.get("list") or []) if isinstance(d, dict) and key else (
             len(d) if isinstance(d, list) else ("obj" if isinstance(d, dict) else "null"))
         check(path, b.get("code") == 0, "size=%s" % size)
+        if key == "list" and isinstance(d, dict):
+            check(path + " 条数与 total 一致",
+                  d.get("size") == 100 and size == min(int(d.get("total") or 0), 100),
+                  "size=%s total=%s rows=%d" % (d.get("size"), d.get("total"), size))
         # 额外检查关键字段
         if path == "/admin/overview" and isinstance(d, dict):
             check("overview 关键计数", "studentCount" in d or "totalStudents" in d or "stats" in d,

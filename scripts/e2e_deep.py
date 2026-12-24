@@ -150,11 +150,11 @@ if b_id:
     check("B 状态 COMPLETED", d.get("effectiveStatus") == "COMPLETED", "实际=%s" % d.get("effectiveStatus"))
     # 重复确认应失败
     st, b = call("POST", "/student/applications/%s/checkin/on-campus" % b_id, {}, stu)
-    check("B 重复确认被拒", b.get("code") != 0, "code=%s msg=%s" % (b.get("code"), b.get("message")))
+    check("B 重复确认被拒", b.get("code") == 42201, "code=%s msg=%s" % (b.get("code"), b.get("message")))
     # 离校申请不能用校内确认
     if a_id:
         st, b = call("POST", "/student/applications/%s/checkin/on-campus" % a_id, {}, stu)
-        check("B 离校申请拒用校内确认", b.get("code") != 0, "code=%s msg=%s" % (b.get("code"), b.get("message")))
+        check("B 离校申请拒用校内确认", b.get("code") == 42201, "code=%s msg=%s" % (b.get("code"), b.get("message")))
 
 # ================= 场景 C：续假 → 教师审批 → 主申请 end_time 是否延长 =================
 print("\n--- 场景 C：续假审批 ---")
@@ -199,17 +199,17 @@ if c_id:
 print("\n--- 场景 D：工作台计数一致性 ---")
 st, wb = call("GET", "/teacher/workbench", None, tea)
 w = wb.get("data") or {}
-st, b = call("GET", "/teacher/applications?tab=pending&page=1&size=200", None, tea)
+st, b = call("GET", "/teacher/applications?tab=pending&page=1&size=100", None, tea)
 page = b.get("data") or {}
 pending_total = page.get("total")
 check("D 待审批数一致", w.get("pendingCount") == pending_total,
       "工作台=%s 列表=%s" % (w.get("pendingCount"), pending_total))
-st, b = call("GET", "/teacher/checkin-logs?reviewStatus=PENDING_REVIEW&page=1&size=200", None, tea)
+st, b = call("GET", "/teacher/checkin-logs?reviewStatus=PENDING_REVIEW&page=1&size=100", None, tea)
 page = b.get("data") or {}
 check("D 待核验数一致", w.get("abnormalCount") == page.get("total"),
       "工作台=%s 列表=%s" % (w.get("abnormalCount"), page.get("total")))
 
-st, b = call("GET", "/teacher/applications/overdue?page=1&size=200", None, tea)
+st, b = call("GET", "/teacher/applications/overdue?page=1&size=100", None, tea)
 page = b.get("data") or {}
 check("D 逾期数一致", w.get("overdueCount") == page.get("total"),
       "工作台=%s 列表=%s" % (w.get("overdueCount"), page.get("total")))

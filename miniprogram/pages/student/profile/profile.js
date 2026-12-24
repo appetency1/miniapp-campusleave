@@ -6,9 +6,8 @@
  *   两者返回的数据高度重合（都是"学生基本信息 + 统计"），
  *   新建一个接口意味着两处 SQL、两处维护，收益很小。
  *
- * 退出登录：清本地 token → reLaunch 登录页。
- * 注意 JWT 是无状态的，服务端没有"会话"可销毁，
- * 所以退出就是客户端删 token（后端 /auth/logout 仅占位）。
+ * 退出登录：先调 /auth/logout（后端把 token_version +1，旧 token 立即作废，V1.7），
+ * 再清本地 token → reLaunch 登录页；退出接口失败也不阻塞本地退出。
  */
 const { get, put, post } = require('../../../utils/request')
 const { getToken, getUser, clearAuth } = require('../../../utils/auth')
@@ -210,8 +209,11 @@ Page({
       confirmColor: '#B23A28',
       success: (res) => {
         if (!res.confirm) return
-        clearAuth()
-        wx.reLaunch({ url: '/pages/login/login' })
+        // 通知后端把 token_version +1，旧 token 立即作废（V1.7）；请求失败也照常清本地退出
+        post('/auth/logout').catch(() => {}).then(() => {
+          clearAuth()
+          wx.reLaunch({ url: '/pages/login/login' })
+        })
       }
     })
   }

@@ -208,6 +208,8 @@ public class AdminService {
         }
         userMapper.update(null, Wrappers.<User>lambdaUpdate()
                 .set(User::getStatus, status)
+                // 停用/启用都升级令牌版本：停用后旧 token 立即失效，启用后需重新登录
+                .setSql("token_version = token_version + 1")
                 .set(User::getUpdatedAt, LocalDateTime.now())
                 .eq(User::getId, id));
     }
@@ -220,6 +222,8 @@ public class AdminService {
         if (u == null) throw new BizException(ErrorCode.NOT_FOUND, "账号不存在");
         userMapper.update(null, Wrappers.<User>lambdaUpdate()
                 .set(User::getPasswordHash, passwordEncoder.encode(newPassword))
+                // 重置密码后旧 token 立即失效（V1.7）
+                .setSql("token_version = token_version + 1")
                 .set(User::getUpdatedAt, LocalDateTime.now())
                 .eq(User::getId, id));
     }

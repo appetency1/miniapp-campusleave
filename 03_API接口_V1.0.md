@@ -240,7 +240,21 @@ POST /api/v1/auth/login
 }
 ```
 
-错误：40104（用户名或密码错误）、40103（账号禁用）。
+错误：40104（用户名或密码错误）、40103（账号禁用）、40105（失败过多已锁定）。
+
+- 同源失败限流：5 分钟内失败 10 次 → 40105 锁 5 分钟。来源 IP 取 `remoteAddr`；仅当配置 `campus-leave.security.trust-proxy=true`（部署在可信反代后）才取 `X-Forwarded-For` 首段，直连时忽略该头，防止伪造头绕过限流。
+- token 内带 `tv` claim（= 签发时的 `user.token_version`）；`JwtAuthFilter` 每次请求查库比对，不一致返回 401（旧 token 立即失效）。
+
+### 3.1.1 退出登录
+
+```text
+POST /api/v1/auth/logout
+权限：公开（有登录态则生效）
+响应：{ "code": 0 }
+```
+
+- 携带有效 token 时，把该账号 `user.token_version` +1：此前签发的全部 token 立即失效（401），不再等 7 天自然过期。
+- 未带 / 带失效 token 同样返回 `code=0`（客户端本来就会清本地 token）。
 
 ### 3.2 当前用户
 
@@ -272,6 +286,7 @@ PUT /api/v1/auth/password
 - 必须校验原密码 —— 只凭 token 就能改密，等于 token 泄露即可永久接管账号。
 - **长度下限 6 位**，与演示基线 `123456`、管理员重置口径保持一致。生产环境应收紧到 8 位以上并配合登录限流（见 `AGENTS §11`）。
 - 管理员重置他人密码走 `PUT /admin/users/{id}/password`，**不需要原密码**，`newPassword` 同样 ≥6 位。
+- 改密成功后该账号此前签发的全部 token 立即失效（`token_version` +1，旧 token 返回 401），需用新密码重新登录。
 
 ### 3.4 字典
 
@@ -1026,6 +1041,7 @@ PUT  /api/v1/admin/users/{id}/password   { "newPassword": "..." }
 - 新建 STUDENT：必须同时提供 `studentNo`、`classId`（一个事务内建 user + student_profile）。
 - 新建 TEACHER：提供 `teacherNo`、`department`。
 - username 全局唯一（40904）。
+- 启用/停用账号、重置密码都会把 `user.token_version` +1：该账号旧 token 立即失效（停用后 40103，其余 401），需重新登录。
 
 ### 7.2 班级
 
