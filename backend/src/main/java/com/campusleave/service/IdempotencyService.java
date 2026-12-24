@@ -132,6 +132,7 @@ public class IdempotencyService {
                 // 并发下另一线程刚写入：直接覆盖为本次结果
                 mapper.update(null, Wrappers.<IdempotencyRecord>lambdaUpdate()
                         .set(IdempotencyRecord::getResponseJson, json)
+                        .set(IdempotencyRecord::getRequestHash, hash)
                         .set(IdempotencyRecord::getCreatedAt, now)
                         .eq(IdempotencyRecord::getUserId, uid)
                         .eq(IdempotencyRecord::getScope, scope)

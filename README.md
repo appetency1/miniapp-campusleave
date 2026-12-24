@@ -75,7 +75,7 @@ MySQL 8.0.16+，按这个顺序执行（反了会报外键错）：
 
 ```text
 sql/V1.0__schema.sql              建表（12 张）
-sql/V1.0__seed.sql                系统配置（5 项，含 MOCK_LOCATION，默认 false）
+sql/V1.0__seed.sql                系统配置（8 项，含 MOCK_LOCATION 默认 false、校内上限 24h、定位精度 100m、长假 7 天）
 sql/V1.1__seed_demo.sql           演示账号（1 管理员 / 2 教师 / 3 学生）+ 班级 + 绑定
 sql/V1.3__wx_binding.sql          微信绑定 / 解绑申诉表
 sql/V1.4__leave_type.sql          请假类型字典表

@@ -1144,6 +1144,21 @@ public class AdminService {
                         .in(LeaveApplication::getStatus, List.of("PENDING", "APPROVED"))
                         .isNull(LeaveApplication::getActualEndTime));
         if (rows != 1) throw new BizException(ErrorCode.ACTION_NOT_ALLOWED, "只有待审批或已批准未完成的申请可以强制关闭");
+        // 一并撤回待审续假，避免关闭后还挂着一条没人能批的续假待办
+        List<LeaveExtension> exts = extensionMapper.selectList(
+                Wrappers.<LeaveExtension>lambdaQuery()
+                        .eq(LeaveExtension::getApplicationId, id)
+                        .eq(LeaveExtension::getStatus, "PENDING"));
+        for (LeaveExtension e : exts) {
+            extensionMapper.update(null,
+                    Wrappers.<LeaveExtension>lambdaUpdate()
+                            .set(LeaveExtension::getStatus, "WITHDRAWN")
+                            .set(LeaveExtension::getWithdrawReason, "原申请已被管理员关闭，续假自动撤回")
+                            .set(LeaveExtension::getWithdrawnAt, now)
+                            .eq(LeaveExtension::getId, e.getId())
+                            .eq(LeaveExtension::getStatus, "PENDING"));
+            appLog(id, "AUTO_WITHDRAW_EXTENSION", "PENDING", "WITHDRAWN", "原申请已被管理员关闭，续假自动撤回");
+        }
         appLog(id, "ADMIN_CLOSE", app.getStatus(), "CANCELLED", reason.trim());
         notificationService.notifyStudent(app.getStudentId(), "LEAVE_CLOSED", "请假已被管理员关闭",
                 "关闭原因：" + reason.trim(), id);
@@ -1154,6 +1169,10 @@ public class AdminService {
         TeacherProfile tp = teacherMapper.selectOne(
                 Wrappers.<TeacherProfile>lambdaQuery().eq(TeacherProfile::getUserId, teacherUserId));
         if (tp == null) throw new BizException(ErrorCode.NOT_FOUND, "教师不存在");
+        User tu = userMapper.selectById(teacherUserId);
+        if (tu == null || !"TEACHER".equals(tu.getRole()) || !"ACTIVE".equals(tu.getStatus())) {
+            throw new BizException(ErrorCode.BAD_PARAM, "只能指派给在职教师账号");
+        }
         int rows = applicationMapper.update(null,
                 Wrappers.<LeaveApplication>lambdaUpdate()
                         .set(LeaveApplication::getApproverTeacherId, teacherUserId)
