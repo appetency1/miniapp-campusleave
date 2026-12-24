@@ -23,6 +23,81 @@
     { key: 'closed', label: '已结束', test: function (a) { return ['COMPLETED', 'REJECTED', 'WITHDRAWN', 'CANCELLED'].indexOf(a.status) >= 0; } }
   ];
 
+  /* 版式：统计条合一卡四格 → 下划线筛选 tab + 班级下拉 + 搜索 → 白卡宽行表格
+     样式在 css/records.css（.rc-* 作用域）。 */
+
+  /** "2026-12-23 19:29:xx" → "12-23 19:29" */
+  function fmtSubmit(v) {
+    if (!v) return '—';
+    var s = String(v);
+    return s.length >= 16 ? s.slice(5, 16) : s;
+  }
+
+  /** 区间拆成「日期 / 时段」两行：同日 12-24 / 08:00 — 18:00；跨日 12-23 → 12-24 / 08:00 — 08:00 */
+  function rangeParts(a) {
+    var s0 = a.start || '';
+    var e0 = a.end || '';
+    if (!s0 || !e0) return { d: '—', t: '' };
+    var same = s0.slice(0, 10) === e0.slice(0, 10);
+    return {
+      d: same ? s0.slice(5, 10) : s0.slice(5, 10) + ' → ' + e0.slice(5, 10),
+      t: s0.slice(11, 16) + ' — ' + e0.slice(11, 16)
+    };
+  }
+
+  /** 状态 tone → .rc-st--* 类：teal/blue 都走绿色（进行中 / 待开始） */
+  function stCls(st) {
+    var map = { amber: 'amber', red: 'red', teal: 'green', blue: 'green', ink: 'ink' };
+    return 'rc-st rc-st--' + (map[st.tone] || 'ink') + (st.solid ? '' : ' rc-st--hollow');
+  }
+
+  function recTable(rows) {
+    var table = el('table', { class: 'rc-table' });
+    var cg = el('colgroup');
+    ['c-time', 'c-stu', 'c-cls', 'c-type', 'c-range', 'c-st'].forEach(function (c) {
+      cg.appendChild(el('col', { class: c }));
+    });
+    table.appendChild(cg);
+
+    table.appendChild(el('thead', {}, el('tr', {}, ['提交时间', '学生', '班级', '类型', '请假区间', '状态'].map(function (t) {
+      return el('th', { text: t });
+    }))));
+
+    var tbody = el('tbody');
+    rows.forEach(function (a) {
+      var rp = rangeParts(a);
+      var st = ui.statusOf(a);
+      var tr = el('tr', { class: 'rc-row' }, [
+        el('td', {}, [el('span', { class: 'rc-time', text: fmtSubmit(a.submittedAt) })]),
+        el('td', {}, [
+          el('div', { class: 'rc-stu' }, [
+            el('span', { class: 'rc-seal', 'aria-hidden': 'true', text: String(a.studentName || '?').trim().charAt(0) || '?' }),
+            el('span', { class: 'rc-stu__t' }, [
+              el('span', { class: 'rc-stu__n', text: a.studentName || '—' }),
+              el('span', { class: 'rc-stu__no', text: a.studentNo || '—' })
+            ])
+          ])
+        ]),
+        el('td', {}, [el('span', { class: 'rc-cls', text: a.className || '—' })]),
+        el('td', {}, [
+          el('span', { class: 'rc-kind' }, [
+            el('span', { class: 'rc-tag' + (a.scene === '离校' ? ' rc-tag--off' : ''), text: a.scene || '—' }),
+            el('span', { class: 'rc-type', text: a.type || '—' })
+          ])
+        ]),
+        el('td', {}, [
+          el('div', { class: 'rc-range__d', text: rp.d }),
+          el('div', { class: 'rc-range__t', text: rp.t })
+        ]),
+        el('td', {}, [el('span', { class: stCls(st) }, [el('i', { 'aria-hidden': 'true' }), st.label])])
+      ]);
+      tr.addEventListener('click', function () { location.hash = '#/records/' + a.id; });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    return table;
+  }
+
   ADMIN.pages.records = function (page, ctx) {
     var id = ctx.params && ctx.params.id;
 
@@ -63,22 +138,59 @@
     });
     page.appendChild(head);
 
-    // 和管理端一样：页头 → 统计条 → 工具栏 → 表格
-    page.appendChild(ui.statStrip([
-      { label: '全部记录', value: all.length },
-      { label: '待审批', value: all.filter(function (a) { return a.status === 'PENDING'; }).length },
-      { label: '请假中', value: all.filter(function (a) { return a.effective === 'IN_PROGRESS'; }).length },
-      {
-        label: '逾期', value: all.filter(function (a) { return a.effective === 'OVERDUE'; }).length,
-        warn: all.some(function (a) { return a.effective === 'OVERDUE'; })
-      }
+    /* ---------- 统计条：一张卡四格 ---------- */
+    var pendingCount = all.filter(function (a) { return a.status === 'PENDING'; }).length;
+    var activeCount = all.filter(function (a) { return a.effective === 'IN_PROGRESS'; }).length;
+    var overdueCount = all.filter(function (a) { return a.effective === 'OVERDUE'; }).length;
+
+    page.appendChild(el('div', { class: 'rc-stats' }, [
+      el('div', { class: 'rc-stat' }, [
+        el('span', { class: 'rc-stat__l', text: '全部记录' }),
+        el('strong', { class: 'rc-stat__v', text: String(all.length) })
+      ]),
+      el('div', { class: 'rc-stat' + (pendingCount ? ' rc-stat--amber' : '') }, [
+        el('span', { class: 'rc-stat__l' }, [el('i', { 'aria-hidden': 'true' }), '待审批']),
+        el('strong', { class: 'rc-stat__v', text: String(pendingCount) })
+      ]),
+      el('div', { class: 'rc-stat' }, [
+        el('span', { class: 'rc-stat__l', text: '请假中' }),
+        el('strong', { class: 'rc-stat__v', text: String(activeCount) })
+      ]),
+      el('div', { class: 'rc-stat' + (overdueCount ? ' rc-stat--red' : '') }, [
+        el('span', { class: 'rc-stat__l' }, [el('i', { 'aria-hidden': 'true' }), '逾期']),
+        el('strong', { class: 'rc-stat__v', text: String(overdueCount) })
+      ])
     ]));
 
-    var bar = el('div', { class: 'tbl-toolbar' });
-    var tabs = el('div', { class: 'seg' });
+    /* ---------- 工具栏 ---------- */
+    var bar = el('div', { class: 'rc-bar' });
+    var tabs = el('div', { class: 'rc-tabs' });
+    var tools = el('div', { class: 'rc-tools' });
+    bar.appendChild(tabs);
+    bar.appendChild(tools);
+
+    /* 班级筛选：教师带多个班时（张老师 3 个班），记录全混在一张表里不好找。
+       只列本人负责的班级（/teacher/profile 的 classList），单班教师不显示这个下拉。 */
+    var clsNames = (STORE.teacher.classList || []).map(function (c) { return c.name; });
+    if (clsNames.length > 1) {
+      var clsSel = el('select', {
+        attrs: { 'aria-label': '按班级筛选' },
+        onChange: function (e) {
+          state.cls = e.target.value;
+          paint();
+        }
+      });
+      clsSel.appendChild(el('option', { attrs: { value: '' }, text: '全部班级' }));
+      clsNames.forEach(function (name) {
+        clsSel.appendChild(el('option', { attrs: { value: name }, text: name }));
+      });
+      tools.appendChild(el('div', { class: 'rc-sel' }, [clsSel]));
+    }
+
     var search = el('input', {
-      class: 'input input--search',
-      attrs: { type: 'search', placeholder: '搜索学生姓名 / 学号', autocomplete: 'off' },
+      type: 'search',
+      placeholder: '搜索学生姓名 / 学号',
+      autocomplete: 'off',
       /* 180ms 去抖：原来逐键整表重建（20 行 × 6 列 = 120 个 td），
          打字间隔 80–150ms 比任何一档入场动画都短 —— 重建永远打断动画，
          用户看到的是"表格一直半透明、字在发灰"。
@@ -90,47 +202,34 @@
         searchTimer = setTimeout(paint, 180);
       }
     });
-    bar.appendChild(tabs);
-
-    /* 班级筛选：教师带多个班时（张老师 3 个班），记录全混在一张表里不好找。
-       只列本人负责的班级（/teacher/profile 的 classList），单班教师不显示这个下拉。 */
-    var clsNames = (STORE.teacher.classList || []).map(function (c) { return c.name; });
-    if (clsNames.length > 1) {
-      var clsSel = el('select', {
-        class: 'input input--sel',
-        attrs: { 'aria-label': '按班级筛选' },
-        onChange: function (e) {
-          state.cls = e.target.value;
-          paint();
-        }
-      });
-      clsSel.appendChild(el('option', { attrs: { value: '' }, text: '全部班级' }));
-      clsNames.forEach(function (name) {
-        clsSel.appendChild(el('option', { attrs: { value: name }, text: name }));
-      });
-      bar.appendChild(clsSel);
-    }
-
-    bar.appendChild(search);
+    tools.appendChild(el('div', { class: 'rc-search' }, [
+      el('span', {
+        class: 'rc-search__ico',
+        html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>'
+      }),
+      search
+    ]));
     page.appendChild(bar);
 
-    var box = el('div', { class: 'tbl-wrap' });
-    page.appendChild(box);
+    var card = el('div', { class: 'rc-card' });
+    page.appendChild(card);
 
     FILTERS.forEach(function (f) {
-      tabs.appendChild(el('button', {
-        class: 'seg-item' + (f.key === state.filter ? ' is-on' : ''),
+      var cnt = all.filter(f.test).length;
+      var tab;
+      tab = el('button', {
+        class: 'rc-tab' + (f.key === state.filter ? ' is-on' : ''),
         attrs: { type: 'button' },
         dataset: { key: f.key },
-        text: f.label,
         onClick: function () {
           state.filter = f.key;
           Array.prototype.forEach.call(tabs.children, function (n) {
-            n.classList.toggle('is-on', n.dataset.key === f.key);
+            n.classList.toggle('is-on', n === tab);
           });
           paint();
         }
-      }));
+      }, [f.label, el('em', { text: String(cnt) })]);
+      tabs.appendChild(tab);
     });
 
     function paint() {
@@ -143,53 +242,23 @@
         return (a.studentName || '').indexOf(kw) >= 0 || (a.studentNo || '').indexOf(kw) >= 0;
       });
 
-      box.innerHTML = '';
+      card.innerHTML = '';
       if (!rows.length) {
-        box.appendChild(ui.empty({
-          title: '没有符合条件的记录。',
-          note: kw ? '换个关键词试试，或切回「全部」。' : '当前筛选下暂无数据。'
-        }));
+        card.appendChild(el('div', { class: 'rc-empty' }, [
+          el('div', { class: 'rc-empty__t', text: kw ? '没有符合条件的记录。' : '当前筛选下暂无数据。' }),
+          el('div', { class: 'rc-empty__s', text: kw ? '换个关键词试试，或切回「全部」。' : '' })
+        ]));
         return;
       }
 
-      box.appendChild(ui.table({
-        rowKey: 'id',
-        cols: [
-          { label: '提交时间', width: 148, render: function (a) { return el('span', { class: 'mono', text: a.submittedAt || '—' }); } },
-          {
-            label: '学生', width: 150, render: function (a) {
-              return el('div', { class: 'cell-2' }, [
-                el('div', { text: a.studentName }),
-                el('div', { class: 'cell-sub mono', text: a.studentNo })
-              ]);
-            }
-          },
-          { label: '班级', width: 196, key: 'className' },
-          {
-            label: '类型', width: 128, render: function (a) {
-              return a.scene + ' · ' + a.type;
-            }
-          },
-          {
-            label: '请假区间', render: function (a) {
-              // 同一天只写一次日期：'10-22 11:30 → 12:30'，否则整行太长被截断
-              var s0 = a.start || '', e0 = a.end || '';
-              var sameDay = s0.slice(0, 10) === e0.slice(0, 10);
-              var text = sameDay
-                ? s0.slice(5) + ' → ' + e0.slice(11)
-                : s0.slice(5) + ' → ' + e0.slice(5);
-              return el('span', { class: 'mono', text: text });
-            }
-          },
-          {
-            label: '状态', width: 96, align: 'right', render: function (a) {
-              return ui.statusTag(a);
-            }
-          }
-        ],
-        rows: rows,
-        onRowClick: function (a) { location.hash = '#/records/' + a.id; }
-      }));
+      card.appendChild(recTable(rows));
+      card.appendChild(el('div', { class: 'rc-foot' }, [
+        el('span', {}, [
+          '当前显示 ', el('b', { text: String(rows.length) }), ' 条 · 全部共 ',
+          el('b', { text: String(totalAll) }), ' 条'
+        ]),
+        el('span', { text: '仅含你负责的班级 · 点击一行查看详情' })
+      ]));
     }
 
     paint();
